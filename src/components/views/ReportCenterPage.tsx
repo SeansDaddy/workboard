@@ -557,6 +557,10 @@ export const ReportCenterPage: React.FC<ReportCenterPageProps> = ({
 
           <div>
             <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                BI报告
+              </span>
+              <span className="text-slate-600">/</span>
               <span className="text-xs text-slate-400">华东一区 (484座电站)</span>
               <span className="text-slate-600">/</span>
               <h1 className="text-sm font-bold text-white tracking-tight flex items-center gap-2">

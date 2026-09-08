@@ -30,7 +30,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           <button
             type="button"
             onClick={onReturnToWorkbench}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white border border-[#D9D9D9] text-[#595959] hover:text-[#1890FF] hover:border-[#1890FF] text-xs font-medium cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white border border-[#D9D9D9] text-[#595959] hover:text-[#1890FF] hover:border-[#1890FF] text-sm font-medium cursor-pointer transition-colors"
           >
             <ArrowLeft className="w-4 h-4 text-[#8C8C8C]" />
             <span>返回工作台</span>
@@ -42,19 +42,21 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-sm font-semibold text-[#1F1F1F]">运营看板 · 储能资产健康度与多维运行态势</h1>
-                <span className="text-[10px] text-[#52C41A] bg-[#F6FFED] px-1.5 py-0.2 rounded border border-[#B7EB8F] font-medium">
+                <span className="text-sm text-[#8C8C8C]">BI报告</span>
+                <span className="text-sm text-[#BFBFBF]">/</span>
+                <h1 className="text-base font-semibold text-[#1F1F1F]">运营看板 · 储能资产健康度与多维运行态势</h1>
+                <span className="text-xs text-[#52C41A] bg-[#F6FFED] px-2 py-0.5 rounded border border-[#B7EB8F] font-medium">
                   5 块核心磁贴全息监控
                 </span>
               </div>
-              <p className="text-[11px] text-[#8C8C8C]">
+              <p className="text-xs text-[#8C8C8C]">
                 监控全域 484 座电站的接入上云率、上电受控率、14天充放电双轴趋势、运行策略台账及实时物理状态分布
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 text-xs text-[#595959]">
+        <div className="flex items-center gap-3 text-sm text-[#595959]">
           <span>今日累计放电: <strong className="text-[#1F1F1F] font-semibold">{metrics.dischargeSummary.todayCount}</strong> 次 ({metrics.dischargeSummary.todayEnergyMWh} MWh)</span>
         </div>
       </div>

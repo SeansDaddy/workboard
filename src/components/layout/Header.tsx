@@ -52,22 +52,22 @@ export const Header: React.FC<HeaderProps> = ({ onSearch, onOpenNotifications })
           <div
             onMouseEnter={() => setShowRegionTip(true)}
             onMouseLeave={() => setShowRegionTip(false)}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#F5F5F5] border border-[#E8E8E8] text-[#595959] text-xs font-medium cursor-not-allowed"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#F5F5F5] border border-[#E8E8E8] text-[#595959] text-sm font-medium cursor-not-allowed"
           >
-            <MapPin className="w-3.5 h-3.5 text-[#595959]" />
+            <MapPin className="w-4 h-4 text-[#595959]" />
             <span>{CONFIG_THRESHOLDS.CURRENT_REGION}</span>
-            <Lock className="w-3 h-3 text-[#8C8C8C] ml-0.5" />
+            <Lock className="w-3.5 h-3.5 text-[#8C8C8C] ml-0.5" />
           </div>
           {showRegionTip && (
-            <div className="absolute top-full left-0 mt-1 z-50 px-2.5 py-1.5 rounded bg-[#1F1F1F] text-white text-xs whitespace-nowrap shadow-md animate-in fade-in duration-150">
+            <div className="absolute top-full left-0 mt-1 z-50 px-3 py-1.5 rounded bg-[#1F1F1F] text-white text-xs whitespace-nowrap shadow-md animate-in fade-in duration-150">
               华东区域运维中心
             </div>
           )}
         </div>
 
         {/* Real-time sync status */}
-        <div className="hidden lg:flex items-center gap-1.5 text-xs text-[#8C8C8C]">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#52C41A]" />
+        <div className="hidden lg:flex items-center gap-2 text-sm text-[#8C8C8C]">
+          <span className="w-2 h-2 rounded-full bg-[#52C41A]" />
           <span>已同步</span>
         </div>
       </div>

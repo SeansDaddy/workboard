@@ -139,31 +139,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             { id: 'warning_current' as ActiveView, label: '当前预警', badge: unreadRiskCount > 0 ? `${unreadRiskCount}` : null, badgeColor: 'bg-amber-500 text-white', icon: AlertTriangle },
             { id: 'warning_push_config' as ActiveView, label: '推送配置', icon: Settings2 }
           ]
-        },
-        {
-          id: 'risk_tasks' as ActiveView,
-          label: '风险任务',
-          icon: ListTodo,
-          badge: null
-        }
-      ]
-    },
-    {
-      title: '运维处置',
-      items: [
-        {
-          id: 'page_ticket_center' as ActiveView,
-          label: '工单中心',
-          icon: Ticket,
-          badge: pendingTicketCount > 0 ? `${pendingTicketCount}` : null,
-          badgeColor: 'bg-blue-600 text-white'
-        },
-        {
-          id: 'page_task_center' as ActiveView,
-          label: '作业管理',
-          icon: CheckSquare,
-          badge: overdueTaskCount > 0 ? `超期${overdueTaskCount}` : null,
-          badgeColor: 'bg-red-500 text-white font-bold'
         }
       ]
     },
@@ -191,18 +166,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             { id: 'analysis_perf' as ActiveView, label: '性能', icon: Gauge },
             { id: 'analysis_config' as ActiveView, label: '配置', icon: SlidersHorizontal }
           ]
-        },
-        {
-          id: 'page_dashboard' as ActiveView,
-          label: '运营看板',
-          icon: BarChart3,
-          badge: null
-        },
-        {
-          id: 'page_report_center' as ActiveView,
-          label: '运维报告',
-          icon: FileText,
-          badge: null
         }
       ]
     },
@@ -223,6 +186,48 @@ export const Sidebar: React.FC<SidebarProps> = ({
           label: '站点管理',
           icon: Building2,
           badge: '484站'
+        }
+      ]
+    },
+    {
+      title: '运维处置',
+      items: [
+        {
+          id: 'risk_tasks' as ActiveView,
+          label: '风险任务',
+          icon: ListTodo,
+          badge: null
+        },
+        {
+          id: 'page_ticket_center' as ActiveView,
+          label: '工单中心',
+          icon: Ticket,
+          badge: pendingTicketCount > 0 ? `${pendingTicketCount}` : null,
+          badgeColor: 'bg-blue-600 text-white'
+        },
+        {
+          id: 'page_task_center' as ActiveView,
+          label: '作业管理',
+          icon: CheckSquare,
+          badge: overdueTaskCount > 0 ? `超期${overdueTaskCount}` : null,
+          badgeColor: 'bg-red-500 text-white font-bold'
+        }
+      ]
+    },
+    {
+      title: 'BI报告',
+      items: [
+        {
+          id: 'page_dashboard' as ActiveView,
+          label: '运营看板',
+          icon: BarChart3,
+          badge: null
+        },
+        {
+          id: 'page_report_center' as ActiveView,
+          label: '运维报告',
+          icon: FileText,
+          badge: null
         }
       ]
     }
@@ -327,18 +332,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               key={child.id}
                               type="button"
                               onClick={() => onNavigate(child.id)}
-                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs transition-all cursor-pointer ${
+                              className={`w-full flex items-center justify-between px-3 py-2 rounded-md text-sm transition-all cursor-pointer ${
                                 isSubActive
                                   ? 'bg-[#1890FF] text-white font-semibold shadow-xs'
                                   : 'text-[#8C9BA5] hover:bg-white/5 hover:text-white'
                               }`}
                             >
-                              <div className="flex items-center gap-2 truncate">
-                                {ChildIcon && <ChildIcon className="w-3.5 h-3.5 shrink-0 opacity-80" />}
+                              <div className="flex items-center gap-2.5 truncate">
+                                {ChildIcon && <ChildIcon className="w-4 h-4 shrink-0 opacity-80" />}
                                 <span className="truncate">{child.label}</span>
                               </div>
                               {child.badge && (
-                                <span className={`text-xs px-1.5 py-0.5 rounded-full font-bold leading-none ${
+                                <span className={`text-xs px-2 py-0.5 rounded-full font-bold leading-none ${
                                   isSubActive ? 'bg-white text-[#1890FF]' : (child.badgeColor || 'bg-white/10 text-white')
                                 }`}>
                                   {child.badge}

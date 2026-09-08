@@ -197,7 +197,7 @@ export const SubPagePlaceholder: React.FC<SubPagePlaceholderProps> = ({
     risk_tasks: {
       title: '风险任务 (Risk Tasks)',
       subtitle: '高风险隐患专项治理、消缺督办与整改追踪闭环',
-      category: '风险与告警',
+      category: '运维处置',
       desc: '集中管理由高风险预警与严重告警升级而来的专项整改任务，提供全流程节点打卡、复核销号与责任人绩效考核追踪。',
       icon: ListTodo,
       color: 'text-[#FA8C16] bg-[#FFF7E6] border-[#FFD591]',
@@ -383,29 +383,62 @@ export const SubPagePlaceholder: React.FC<SubPagePlaceholderProps> = ({
   };
 
   const Icon = current.icon;
+  const isOperationAnalysis = view === 'analysis_perf' || view === 'analysis_config';
 
   return (
     <div className="space-y-4 max-w-[1920px] mx-auto animate-in fade-in duration-200">
       
       {/* 顶部面包屑与快捷导航栏 */}
-      <div className="bg-white rounded-lg p-3.5 border border-[#E8E8E8] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-none">
+      <div className="bg-white rounded-lg p-4 border border-[#E8E8E8] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-none">
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onReturnToWorkbench}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#FAFAFA] border border-[#D9D9D9] text-[#595959] hover:text-[#1890FF] hover:border-[#1890FF] text-xs font-medium cursor-pointer transition-colors"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>返回工作台</span>
-          </button>
+          {isOperationAnalysis ? (
+            /* 运行分析专用页签切换器 - 性能与配置两个页签无需返回工作台按钮 */
+            <div className="flex items-center p-1 bg-[#F5F5F5] rounded-lg border border-[#E8E8E8] gap-1">
+              <button
+                type="button"
+                onClick={() => onNavigate?.('analysis_perf')}
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-semibold transition-all cursor-pointer ${
+                  view === 'analysis_perf'
+                    ? 'bg-white text-[#1890FF] shadow-xs border border-[#91D5FF]'
+                    : 'text-[#595959] hover:text-[#1F1F1F] hover:bg-white/50'
+                }`}
+              >
+                <Gauge className="w-4 h-4" />
+                <span>性能分析</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate?.('analysis_config')}
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-semibold transition-all cursor-pointer ${
+                  view === 'analysis_config'
+                    ? 'bg-white text-[#1890FF] shadow-xs border border-[#91D5FF]'
+                    : 'text-[#595959] hover:text-[#1F1F1F] hover:bg-white/50'
+                }`}
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+                <span>策略配置</span>
+              </button>
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onReturnToWorkbench}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#FAFAFA] border border-[#D9D9D9] text-[#595959] hover:text-[#1890FF] hover:border-[#1890FF] text-sm font-medium cursor-pointer transition-colors"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>返回工作台</span>
+              </button>
 
-          <div className="h-4 w-px bg-[#E8E8E8]" />
+              <div className="h-4 w-px bg-[#E8E8E8]" />
+            </>
+          )}
 
           <div className="flex items-center gap-2">
-            <span className="text-xs text-[#8C8C8C]">{current.category}</span>
-            <span className="text-xs text-[#BFBFBF]">/</span>
-            <span className="text-xs font-semibold text-[#1F1F1F]">{current.title}</span>
-            <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-[#E6F7FF] text-[#1890FF] border border-[#91D5FF]">
+            <span className="text-sm text-[#8C8C8C]">{current.category}</span>
+            <span className="text-sm text-[#BFBFBF]">/</span>
+            <span className="text-base font-bold text-[#1F1F1F]">{current.title}</span>
+            <span className="text-xs font-semibold px-2 py-0.5 rounded bg-[#E6F7FF] text-[#1890FF] border border-[#91D5FF]">
               {current.badge}
             </span>
           </div>
@@ -415,33 +448,33 @@ export const SubPagePlaceholder: React.FC<SubPagePlaceholderProps> = ({
           <button
             type="button"
             onClick={() => alert('已触发实时数据刷新')}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#D9D9D9] hover:bg-[#FAFAFA] text-xs text-[#595959] cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#D9D9D9] hover:bg-[#FAFAFA] text-sm text-[#595959] font-medium cursor-pointer transition-colors"
           >
-            <RefreshCw className="w-3 h-3 text-[#1890FF]" />
+            <RefreshCw className="w-3.5 h-3.5 text-[#1890FF]" />
             <span>刷新数据</span>
           </button>
           <button
             type="button"
             onClick={() => alert('已导出当前视图台账清单 (Excel)')}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#1890FF] hover:bg-[#40A9FF] text-white text-xs font-medium cursor-pointer transition-colors shadow-xs"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-[#1890FF] hover:bg-[#40A9FF] text-white text-sm font-medium cursor-pointer transition-colors shadow-xs"
           >
-            <Download className="w-3 h-3" />
+            <Download className="w-3.5 h-3.5" />
             <span>导出报表</span>
           </button>
         </div>
       </div>
 
       {/* 核心指标统计卡片网格 */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         {current.stats.map((stat, idx) => (
-          <div key={idx} className="bg-white rounded-lg p-3.5 border border-[#E8E8E8] shadow-none flex flex-col justify-between">
-            <span className="text-xs text-[#8C8C8C] block">{stat.label}</span>
-            <div className="my-1.5 flex items-baseline gap-1">
-              <span className="text-2xl font-bold font-mono text-[#1F1F1F]">{stat.value}</span>
-              {stat.unit && <span className="text-xs text-[#8C8C8C]">{stat.unit}</span>}
+          <div key={idx} className="bg-white rounded-lg p-4 border border-[#E8E8E8] shadow-none flex flex-col justify-between">
+            <span className="text-sm font-medium text-[#595959] block">{stat.label}</span>
+            <div className="my-2 flex items-baseline gap-1.5">
+              <span className="text-3xl font-bold font-mono text-[#1F1F1F]">{stat.value}</span>
+              {stat.unit && <span className="text-sm text-[#8C8C8C]">{stat.unit}</span>}
             </div>
             {stat.change && (
-              <span className={`text-[11px] font-medium ${stat.isPositive ? 'text-[#52C41A]' : 'text-[#FA8C16]'}`}>
+              <span className={`text-xs font-semibold ${stat.isPositive ? 'text-[#52C41A]' : 'text-[#FA8C16]'}`}>
                 {stat.change}
               </span>
             )}
@@ -450,42 +483,42 @@ export const SubPagePlaceholder: React.FC<SubPagePlaceholderProps> = ({
       </div>
 
       {/* 业务表格与数据台账区 */}
-      <div className="bg-white rounded-lg border border-[#E8E8E8] p-4 space-y-3.5 shadow-none">
+      <div className="bg-white rounded-lg border border-[#E8E8E8] p-4 space-y-4 shadow-none">
         
         {/* 表格顶部工具栏 */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-[#F0F0F0]">
-          <div className="flex items-center gap-2 flex-1 max-w-md">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[#F0F0F0]">
+          <div className="flex items-center gap-2.5 flex-1 max-w-lg">
             <div className="relative flex-1">
-              <Search className="w-3.5 h-3.5 text-[#8C8C8C] absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#8C8C8C] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="搜索电站名称、编号、设备SN或特征关键字..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs border border-[#D9D9D9] rounded-md focus:border-[#1890FF] focus:outline-hidden"
+                className="w-full pl-9 pr-3.5 py-2 text-sm border border-[#D9D9D9] rounded-md focus:border-[#1890FF] focus:outline-hidden"
               />
             </div>
             <button
               type="button"
-              className="px-2.5 py-1.5 border border-[#D9D9D9] hover:bg-[#FAFAFA] text-xs text-[#595959] rounded-md flex items-center gap-1 cursor-pointer"
+              className="px-3.5 py-2 border border-[#D9D9D9] hover:bg-[#FAFAFA] text-sm text-[#595959] font-medium rounded-md flex items-center gap-1.5 cursor-pointer"
             >
-              <Filter className="w-3 h-3 text-[#1890FF]" />
+              <Filter className="w-3.5 h-3.5 text-[#1890FF]" />
               <span>筛选</span>
             </button>
           </div>
 
-          <div className="text-xs text-[#8C8C8C] flex items-center gap-2">
-            <span>共检索到 {current.sampleRows.length} 条记录</span>
+          <div className="text-sm text-[#595959] flex items-center gap-2">
+            <span>共检索到 <strong className="font-semibold text-[#1F1F1F]">{current.sampleRows.length}</strong> 条记录</span>
           </div>
         </div>
 
         {/* 数据表格 */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
+          <table className="w-full text-left border-collapse text-sm">
             <thead>
-              <tr className="bg-[#FAFAFA] border-b border-[#E8E8E8] text-[#595959] font-medium">
+              <tr className="bg-[#FAFAFA] border-b border-[#E8E8E8] text-[#595959] font-semibold">
                 {current.tableHeaders.map((head, idx) => (
-                  <th key={idx} className="p-2.5 first:pl-3 last:pr-3 whitespace-nowrap">
+                  <th key={idx} className="p-3 first:pl-3.5 last:pr-3.5 whitespace-nowrap">
                     {head}
                   </th>
                 ))}
@@ -497,17 +530,17 @@ export const SubPagePlaceholder: React.FC<SubPagePlaceholderProps> = ({
                   {row.map((cell, cellIdx) => {
                     const isLast = cellIdx === row.length - 1;
                     return (
-                      <td key={cellIdx} className="p-2.5 first:pl-3 last:pr-3 text-[#262626] whitespace-nowrap">
+                      <td key={cellIdx} className="p-3 first:pl-3.5 last:pr-3.5 text-[#262626] whitespace-nowrap">
                         {isLast ? (
                           <button
                             type="button"
                             onClick={() => alert(`已触发对【${row[0]}】的操作`)}
-                            className="text-[#1890FF] hover:underline font-medium cursor-pointer"
+                            className="text-[#1890FF] hover:underline font-semibold cursor-pointer"
                           >
                             {cell}
                           </button>
                         ) : cellIdx === 0 ? (
-                          <span className="font-medium text-[#1F1F1F]">{cell}</span>
+                          <span className="font-semibold text-[#1F1F1F]">{cell}</span>
                         ) : (
                           <span>{cell}</span>
                         )}
@@ -520,20 +553,34 @@ export const SubPagePlaceholder: React.FC<SubPagePlaceholderProps> = ({
           </table>
         </div>
 
-        {/* 表格底部信息与回到工作台导引 */}
-        <div className="pt-3 border-t border-[#F0F0F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#8C8C8C]">
-          <div className="flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-[#1890FF]" />
+        {/* 表格底部信息与导引 */}
+        <div className="pt-3.5 border-t border-[#F0F0F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-sm text-[#8C8C8C]">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-[#1890FF]" />
             <span>数据源连接正常 · 主动运维分析引擎实时计算</span>
           </div>
-          <button
-            type="button"
-            onClick={onReturnToWorkbench}
-            className="text-[#1890FF] hover:underline font-medium flex items-center gap-1 cursor-pointer"
-          >
-            <span>回到首页工作台集中处置</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          {isOperationAnalysis ? (
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-[#8C8C8C]">运行分析快速切换：</span>
+              <button
+                type="button"
+                onClick={() => onNavigate?.(view === 'analysis_perf' ? 'analysis_config' : 'analysis_perf')}
+                className="text-[#1890FF] hover:underline font-medium text-sm flex items-center gap-1 cursor-pointer"
+              >
+                <span>前往「{view === 'analysis_perf' ? '策略配置' : '性能分析'}」</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onReturnToWorkbench}
+              className="text-[#1890FF] hover:underline font-medium flex items-center gap-1 cursor-pointer"
+            >
+              <span>回到首页工作台集中处置</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 
