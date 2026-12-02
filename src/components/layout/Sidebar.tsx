@@ -155,8 +155,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'ai_diagnosis' as ActiveView,
           label: 'AI诊断',
           icon: BrainCircuit,
-          badge: '专家模型',
-          badgeColor: 'bg-purple-600 text-white'
+          badge: null
         },
         {
           id: 'operation_analysis_group',

@@ -4,13 +4,11 @@ import {
   BrainCircuit,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Clock,
   ExternalLink,
   FileCode,
-  FileText,
   History,
+  Maximize2,
   MessageSquarePlus,
   Paperclip,
   Play,
@@ -19,7 +17,6 @@ import {
   Send,
   Sparkles,
   UploadCloud,
-  Wrench,
   X
 } from 'lucide-react';
 import { ActiveView } from '../../types';
@@ -51,6 +48,23 @@ export interface DiagnosisTask {
   logFileSize: string;
   hasReport: boolean;
   symptomDetail?: string;
+  deviceType?: string;
+  componentModel?: string;
+  alarmId?: string;
+  metricSummary?: string;
+  deviceState?: string;
+  faultTime?: string;
+}
+
+export interface FaultProfile {
+  deviceType: string;
+  faultDevice: string;
+  faultTime: string;
+  componentModel: string;
+  alarmId: string;
+  deviceState: string;
+  metricStatus: string;
+  faultSymptom: string;
 }
 
 interface LogAttachment {
@@ -66,14 +80,40 @@ interface LogAttachment {
 
 interface SampleLogPreset extends LogAttachment {
   scenarioHint: string;
-  defaultSymptom: string;
+  sampleProfile: FaultProfile;
+}
+
+interface LogParseStep {
+  id: string;
+  label: string;
+  action: string;
+  status: 'pending' | 'running' | 'done';
+  detail: string;
+}
+
+interface AgentStep {
+  id: string;
+  phase: string;
+  actionLabel: string;
+  status: 'pending' | 'running' | 'done';
+  detail: string;
+  finding?: string;
+  timestamp?: string;
 }
 
 interface QuickActionOption {
   label: string;
   value: string;
-  action: 'fill_symptom' | 'trigger_diagnosis' | 'ask_followup';
+  action: 'ask_followup' | 'trigger_diagnosis' | 'fill_composer';
 }
+
+type WorkflowStage =
+  | 'awaiting_upload'
+  | 'parsing_log'
+  | 'guiding_input'
+  | 'collecting_slots'
+  | 'diagnosing'
+  | 'completed';
 
 interface ChatMessage {
   id: string;
@@ -81,11 +121,19 @@ interface ChatMessage {
   timestamp: string;
   content: string;
   attachment?: LogAttachment;
-  kind?: 'greeting' | 'log_parsed' | 'symptom_guide' | 'pipeline' | 'result' | 'followup_answer' | 'text';
+  kind?:
+    | 'greeting'
+    | 'log_parse_progress'
+    | 'symptom_prompt'
+    | 'fault_guide'
+    | 'agent_progress'
+    | 'result'
+    | 'followup_answer'
+    | 'text';
   showUploadDropzone?: boolean;
-  showSamplePresets?: boolean;
+  showFaultCollector?: boolean;
+  extractedSlotLabels?: string[];
   quickOptions?: QuickActionOption[];
-  canTriggerDiagnosis?: boolean;
   pipelineTaskId?: string;
   resultTaskId?: string;
 }
@@ -98,6 +146,9 @@ interface DiagnosisSession {
   scenario: string;
   model: string;
   status: '待输入' | '分析中' | '已完成' | '已失败';
+  workflowStage: WorkflowStage;
+  logParseProgress: number;
+  logParseSteps: LogParseStep[];
   progress: number;
   stageText: string;
   confidence: number;
@@ -106,11 +157,22 @@ interface DiagnosisSession {
   createdAt: string;
   duration: string;
   uploadedLog?: LogAttachment;
-  symptomDescription: string;
-  clarifiedDetail: boolean;
+  faultProfile: FaultProfile;
+  agentSteps: AgentStep[];
   hasReport: boolean;
   messages: ChatMessage[];
 }
+
+const EMPTY_FAULT_PROFILE: FaultProfile = {
+  deviceType: '',
+  faultDevice: '',
+  faultTime: '',
+  componentModel: '',
+  alarmId: '',
+  deviceState: '',
+  metricStatus: '',
+  faultSymptom: ''
+};
 
 const SAMPLE_LOG_PRESETS: SampleLogPreset[] = [
   {
@@ -122,7 +184,16 @@ const SAMPLE_LOG_PRESETS: SampleLogPreset[] = [
     stationHint: '某 200MWh 储能示范站',
     deviceHint: 'PCS 控制器阵列 (30 台 PCS)',
     scenarioHint: '弱电网无功电压调节超调与过压跳闸分析',
-    defaultSymptom: '夜间低负荷无功电压调节期间，30 台 PCS 中有 18 台突发过压/调压振荡保护跳闸退出并网'
+    sampleProfile: {
+      deviceType: '储能变流器 (PCS)',
+      faultDevice: 'PCS 控制器阵列 (1#~30# PCS)',
+      faultTime: '2026-08-25 22:14:23',
+      componentModel: 'PCS 控制器 V200R024C10SPC100',
+      alarmId: 'ALM-PCS-OV-108',
+      metricStatus: '交流电压峰值 >115%pu，无功比例增益 Kp=8/10，CPU 占用 78%',
+      deviceState: '夜间弱网无功调压工况（低负荷并网）',
+      faultSymptom: '夜间低负荷弱电网无功电压调节期间，PCS 无功调节发生周期性超调摆动，触发交流过压保护跳闸。'
+    }
   },
   {
     name: '南通如东站_02舱Rack04_单体温差与极化阻抗异常.bms_log',
@@ -133,7 +204,16 @@ const SAMPLE_LOG_PRESETS: SampleLogPreset[] = [
     stationHint: '南通如东 50MW/100MWh 储能电站',
     deviceHint: '02#舱 - Rack 04 - 03#电池插箱',
     scenarioHint: '极柱过热与接触内阻劣变分析',
-    defaultSymptom: '0.5C 大电流放电 25 分钟后，03#模组正极柱温度升至 43.6℃，同簇温差 ΔT=9.4℃ 且末端压降偏大 68mV'
+    sampleProfile: {
+      deviceType: '电池簇与模组 (BMS/Rack)',
+      faultDevice: '02#舱 - Rack 04 - 03#电池插箱',
+      faultTime: '2026-08-25 09:18:00',
+      componentModel: 'LFP-280Ah 模组 / BMU-V3.2',
+      alarmId: 'ALM-BMS-TD-204',
+      metricStatus: '极柱最高温 43.6℃，同簇温差 ΔT=9.4℃，IR 压降偏移 68mV',
+      deviceState: '0.5C（150A）大电流持续放电工况',
+      faultSymptom: '0.5C（150A）大电流放电 25 分钟后，03#模组正极柱局部温升斜率达 0.38℃/min，末端压降偏大。'
+    }
   },
   {
     name: '盐城大丰共享储能站_05簇_电芯微短路低压自放电时序.csv',
@@ -144,7 +224,16 @@ const SAMPLE_LOG_PRESETS: SampleLogPreset[] = [
     stationHint: '盐城大丰 30MW/60MWh 共享储能电站',
     deviceHint: '02#舱 - 05#电池簇 - Cell#16',
     scenarioHint: '电芯微短路与绝缘劣变分析',
-    defaultSymptom: '电池簇夜间静置 9 小时期间，Cell#16 开路电压持续跌落 25.2mV，同簇压差扩大至 68mV'
+    sampleProfile: {
+      deviceType: '电池簇与模组 (BMS/Rack)',
+      faultDevice: '02#舱 - 05#电池簇 - Cell#16',
+      faultTime: '2026-08-25 03:30:00 ~ 09:00:00',
+      componentModel: 'LFP-314Ah 电芯 / BMU-V300R023C10',
+      alarmId: 'ALM-CELL-MS-316',
+      metricStatus: '9h 静置压降 25.2mV（K=2.80mV/h），簇内压差 68mV，库仑效率 96.4%',
+      deviceState: '满充后零电流停簇静置监测工况',
+      faultSymptom: '电池簇进入零电流静置期后，Cell#16 开路电压持续线性跌落，自放电速率为同簇中位数 9.3 倍。'
+    }
   },
   {
     name: '无锡高新用户侧站_PCS01_网侧谐波与IGBT温升波动.zip',
@@ -155,41 +244,128 @@ const SAMPLE_LOG_PRESETS: SampleLogPreset[] = [
     stationHint: '无锡高新 20MW/40MWh 用户侧电站',
     deviceHint: 'PCS-01 储能变流器机柜',
     scenarioHint: '变流器电气谐波与热阻分析',
-    defaultSymptom: '满功率调峰期间 PCS-01 网侧电压谐波 THDu 升至 4.8%，B 相 IGBT 散热器温度偏高 11.2℃ 触发降额'
+    sampleProfile: {
+      deviceType: '储能变流器 (PCS)',
+      faultDevice: 'PCS-01 储能变流器机柜',
+      faultTime: '2026-08-24 15:52:10',
+      componentModel: '1725kW 集中式 PCS-01 / LCL 滤波模组',
+      alarmId: 'ALM-IGBT-OT-509',
+      metricStatus: '网侧 THDu=4.8%（逼近 5% 限值），B 相 IGBT 壳温 79.4℃（温偏 +11.2℃）',
+      deviceState: '满功率调峰连续放电运行工况',
+      faultSymptom: '满功率调峰期间开关次谐波显著抬升，同步伴随 B 相 IGBT 散热器温升偏高触发降额。'
+    }
   }
 ];
 
-const GUIDED_SYMPTOM_OPTIONS: QuickActionOption[] = [
-  {
-    label: '夜间无功调压过压跳闸',
-    value: '夜间低负荷无功电压调节期间，部分 PCS 报过压/调压振荡保护跳闸退出并网',
-    action: 'fill_symptom'
+interface GuidedFieldMeta {
+  label: string;
+  required: boolean;
+  placeholder: string;
+  options: string[];
+}
+
+const GUIDED_FIELD_OPTIONS: Record<keyof FaultProfile, GuidedFieldMeta> = {
+  deviceType: {
+    label: '设备类型',
+    required: true,
+    placeholder: '如：储能变流器 (PCS) / 电池簇与模组',
+    options: ['储能变流器 (PCS)', '电池簇与模组 (BMS/Rack)', '直流汇流柜与高压箱', '液冷热管理机组 (Chiller)']
   },
-  {
-    label: '放电时极柱/模组温升偏高',
-    value: '0.5C 大电流放电工况下，模组局部极柱温升异常达 9℃ 以上并伴随压降增大',
-    action: 'fill_symptom'
+  faultDevice: {
+    label: '故障设备',
+    required: true,
+    placeholder: '如：02#舱 - Rack 04 - 03#电池插箱 / PCS-01 变流器',
+    options: [
+      'PCS 控制器阵列 (1#~30# PCS)',
+      '02#舱 - Rack 04 - 03#电池插箱',
+      '02#舱 - 05#电池簇 - Cell#16',
+      'PCS-01 储能变流器机柜',
+      '01#舱直流汇流柜与高压箱'
+    ]
   },
-  {
-    label: '静置期单体电压持续跌落',
-    value: '电池簇夜间静置阶段个别单体电压持续线性跌落，同簇压差不断拉大',
-    action: 'fill_symptom'
+  faultTime: {
+    label: '故障发生时间',
+    required: false,
+    placeholder: '如：2026-08-25 22:14:23 / 夜间低负荷时段',
+    options: [
+      '2026-08-25 22:14:23 (夜间弱网调压时段)',
+      '2026-08-25 09:18:00 (0.5C 放电时段)',
+      '2026-08-25 03:30:00 (凌晨静置监测期)',
+      '2026-08-24 15:52:10 (午后满功率调峰时段)'
+    ]
   },
-  {
-    label: '并网谐波超标与 IGBT 过温',
-    value: '高功率并网输出时网侧 THDu 逼近 5% 限值，伴随 IGBT 壳温偏高触发降额',
-    action: 'fill_symptom'
+  componentModel: {
+    label: '组件型号 / 版本',
+    required: false,
+    placeholder: '如：PCS 控制器 V200R024C10SPC100',
+    options: [
+      'PCS 控制器 V200R024C10SPC100',
+      'LFP-280Ah 模组 / BMU-V3.2',
+      '1725kW 集中式 PCS / LCL 滤波模组',
+      '1500V 绝缘监测单元 IMD-M200'
+    ]
   },
-  {
-    label: '高湿环境直流绝缘阻抗骤降',
-    value: '夜间高湿环境后直流正极对地绝缘阻抗骤降至 50kΩ 以下触发告警闭锁',
-    action: 'fill_symptom'
+  alarmId: {
+    label: '告警 ID',
+    required: false,
+    placeholder: '如：ALM-PCS-OV-108',
+    options: [
+      'ALM-PCS-OV-108 (交流过压跳闸)',
+      'ALM-BMS-TD-204 (极柱温差一级预警)',
+      'ALM-CELL-MS-316 (微短路自放电预警)',
+      'ALM-IGBT-OT-509 (IGBT 过温降额)',
+      'ALM-IMD-LOW-402 (直流绝缘低阻告警)'
+    ]
+  },
+  deviceState: {
+    label: '故障发生时设备状态',
+    required: false,
+    placeholder: '如：夜间弱网无功调压并网中 / 0.5C 大电流放电工况',
+    options: [
+      '夜间弱网无功调压工况（低负荷并网）',
+      '0.5C 大电流持续放电运行中',
+      '满功率调峰连续运行工况',
+      '零电流静置监测状态',
+      '过压/过温保护动作前带载运行中'
+    ]
+  },
+  metricStatus: {
+    label: '关键指标情况',
+    required: false,
+    placeholder: '如：交流电压 >115%pu / 极柱温度 43.6℃ (ΔT=9.4℃)',
+    options: [
+      '交流电压峰值 >115%pu，无功增益 Kp=8/10',
+      '极柱温度 43.6℃，温差 ΔT=9.4℃，IR 压降 68mV',
+      '静置 9h 压降 25.2mV（K=2.8mV/h）',
+      '网侧 THDu=4.8%，IGBT 温偏 +11.2℃',
+      '正极对地绝缘阻抗骤降至 45kΩ'
+    ]
+  },
+  faultSymptom: {
+    label: '故障现象描述',
+    required: true,
+    placeholder: '描述发生工况、时段、异常表征及持续情况...',
+    options: [
+      '夜间弱电网无功调节期间发生超调振荡并触发过压保护跳闸',
+      '0.5C 大电流放电时模组极柱温升迅速偏高并伴随压降增大',
+      '静置期间单体开路电压持续线性跌落、簇内压差拉大',
+      '高功率并网时网侧谐波逼近限值且功率模块过温降额'
+    ]
   }
-];
+};
+
+const REQUIRED_FIELD_KEYS: Array<keyof FaultProfile> = (
+  Object.keys(GUIDED_FIELD_OPTIONS) as Array<keyof FaultProfile>
+).filter((k) => GUIDED_FIELD_OPTIONS[k].required);
+
+const OPTIONAL_FIELD_KEYS: Array<keyof FaultProfile> = (
+  Object.keys(GUIDED_FIELD_OPTIONS) as Array<keyof FaultProfile>
+).filter((k) => !GUIDED_FIELD_OPTIONS[k].required);
+
+const TOTAL_GUIDED_FIELDS = Object.keys(GUIDED_FIELD_OPTIONS).length;
 
 function nowTimeStr(): string {
-  const d = new Date();
-  return d.toTimeString().slice(0, 8);
+  return new Date().toTimeString().slice(0, 8);
 }
 
 function nowDateTimeStr(): string {
@@ -198,9 +374,143 @@ function nowDateTimeStr(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+function countFilledFields(profile: FaultProfile): number {
+  return (Object.keys(profile) as Array<keyof FaultProfile>).filter((k) => profile[k].trim().length > 0).length;
+}
+
+function getMissingRequiredLabels(profile: FaultProfile): string[] {
+  return REQUIRED_FIELD_KEYS.filter((k) => !profile[k].trim()).map((k) => GUIDED_FIELD_OPTIONS[k].label);
+}
+
+function getMissingOptionalLabels(profile: FaultProfile): string[] {
+  return OPTIONAL_FIELD_KEYS.filter((k) => !profile[k].trim()).map((k) => GUIDED_FIELD_OPTIONS[k].label);
+}
+
+function countFilledRequired(profile: FaultProfile): number {
+  return REQUIRED_FIELD_KEYS.filter((k) => profile[k].trim().length > 0).length;
+}
+
+function countFilledOptional(profile: FaultProfile): number {
+  return OPTIONAL_FIELD_KEYS.filter((k) => profile[k].trim().length > 0).length;
+}
+
+// 从用户自然语言输入中智能提取结构化故障槽位（返回最新 profile 及本轮新提取的槽位名称）
+function extractFaultProfileFromText(
+  text: string,
+  current: FaultProfile
+): { nextProfile: FaultProfile; extractedLabels: string[] } {
+  const next: FaultProfile = { ...current };
+  const extractedLabels: string[] = [];
+  const lower = text.toLowerCase();
+
+  // 1. 设备类型识别（必填）
+  if (!next.deviceType) {
+    if (lower.includes('pcs') || lower.includes('变流器') || lower.includes('控制器')) {
+      next.deviceType = '储能变流器 (PCS)';
+    } else if (lower.includes('电池') || lower.includes('模组') || lower.includes('电芯') || lower.includes('bms') || lower.includes('簇')) {
+      next.deviceType = '电池簇与模组 (BMS/Rack)';
+    } else if (lower.includes('绝缘') || lower.includes('汇流') || lower.includes('高压箱') || lower.includes('直流母线')) {
+      next.deviceType = '直流汇流柜与高压箱';
+    } else if (lower.includes('液冷') || lower.includes('chiller') || lower.includes('冷却')) {
+      next.deviceType = '液冷热管理机组 (Chiller)';
+    }
+    if (next.deviceType) extractedLabels.push(GUIDED_FIELD_OPTIONS.deviceType.label);
+  }
+
+  // 2. 故障设备提取（必填）
+  if (!next.faultDevice) {
+    const devMatch = text.match(
+      /((?:\d+#?舱[-\s]*)?(?:Rack\s*\d+(?:\s*[-#]\s*\d+#?(?:电池)?[插箱模组]+)?|PCS[-#\s]?\d+(?:\s*储能?变流器机柜)?|Cell#?\d+|\d+#?(?:电池)?[簇模插箱]+|PCS\s*控制器阵列(?:\([^)]+\))?|直流汇流柜))/i
+    );
+    if (devMatch) {
+      next.faultDevice = devMatch[1].trim();
+      extractedLabels.push(GUIDED_FIELD_OPTIONS.faultDevice.label);
+    }
+  }
+
+  // 3. 故障发生时间提取（选填）
+  if (!next.faultTime) {
+    const fullTimeMatch = text.match(/\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日\sT]+\d{1,2}:\d{2}(?::\d{2})?/);
+    const shortTimeMatch = text.match(/(?:昨晚|夜间|凌晨|上午|下午|中午)?\s*\d{1,2}:\d{2}(?::\d{2})?/);
+    if (fullTimeMatch) {
+      next.faultTime = fullTimeMatch[0].trim();
+    } else if (shortTimeMatch && shortTimeMatch[0].trim().length >= 4) {
+      next.faultTime = shortTimeMatch[0].trim();
+    } else if (lower.includes('夜间') || lower.includes('凌晨') || lower.includes('静置期') || lower.includes('调峰')) {
+      if (lower.includes('夜间')) next.faultTime = '夜间低负荷调压时段';
+      else if (lower.includes('凌晨') || lower.includes('静置期')) next.faultTime = '凌晨静置监测时段';
+      else if (lower.includes('调峰')) next.faultTime = '午后高功率调峰时段';
+    }
+    if (next.faultTime) extractedLabels.push(GUIDED_FIELD_OPTIONS.faultTime.label);
+  }
+
+  // 4. 组件型号提取（选填）
+  if (!next.componentModel) {
+    const verMatch = text.match(/V\d+R\d+C\d+(?:SPC\d+)?/i);
+    if (verMatch) {
+      next.componentModel = `控制器 ${verMatch[0].toUpperCase()}`;
+    } else if (lower.includes('igbt') || lower.includes('滤波')) {
+      next.componentModel = '1725kW 集中式 PCS / LCL 滤波模组';
+    } else if (lower.includes('280ah') || lower.includes('314ah') || lower.includes('bmu')) {
+      next.componentModel = 'LFP-280Ah 模组 / BMU-V3.2';
+    }
+    if (next.componentModel) extractedLabels.push(GUIDED_FIELD_OPTIONS.componentModel.label);
+  }
+
+  // 5. 告警 ID 提取（选填）
+  if (!next.alarmId) {
+    const alarmMatch = text.match(/(?:ALM|ALARM|ERR|WARN)[-_A-Z0-9]{3,}/i);
+    if (alarmMatch) {
+      next.alarmId = alarmMatch[0].toUpperCase();
+      extractedLabels.push(GUIDED_FIELD_OPTIONS.alarmId.label);
+    }
+  }
+
+  // 6. 故障发生时设备状态提取（选填）
+  if (!next.deviceState) {
+    if (lower.includes('弱网') || lower.includes('无功调压') || lower.includes('调压期间')) {
+      next.deviceState = '夜间弱网无功调压工况（低负荷并网）';
+    } else if (lower.includes('0.5c') || lower.includes('大电流放电')) {
+      next.deviceState = '0.5C 大电流持续放电运行中';
+    } else if (lower.includes('满功率') || lower.includes('调峰')) {
+      next.deviceState = '满功率调峰连续运行工况';
+    } else if (lower.includes('静置') || lower.includes('零电流')) {
+      next.deviceState = '零电流静置监测状态';
+    } else if (lower.includes('带载') || lower.includes('并网运行')) {
+      next.deviceState = '过压/过温保护动作前带载运行中';
+    }
+    if (next.deviceState) extractedLabels.push(GUIDED_FIELD_OPTIONS.deviceState.label);
+  }
+
+  // 7. 关键指标提取（选填）
+  if (!next.metricStatus) {
+    const metricMatch = text.match(/(\d+(?:\.\d+)?\s*(?:℃|°C|mV|kΩ|MΩ|MPa|%|pu|N·m|A|mV\/h))/gi);
+    if (metricMatch && metricMatch.length > 0) {
+      next.metricStatus = `实测相关指标：${metricMatch.slice(0, 4).join('、')}`;
+      extractedLabels.push(GUIDED_FIELD_OPTIONS.metricStatus.label);
+    }
+  }
+
+  // 8. 故障现象补充（必填）
+  if (text.trim().length >= 4) {
+    const trimmed = text.trim();
+    const hadSymptom = Boolean(next.faultSymptom.trim());
+    next.faultSymptom = hadSymptom
+      ? next.faultSymptom.includes(trimmed)
+        ? next.faultSymptom
+        : `${next.faultSymptom}；${trimmed}`
+      : trimmed;
+    if (!hadSymptom) {
+      extractedLabels.push(GUIDED_FIELD_OPTIONS.faultSymptom.label);
+    }
+  }
+
+  return { nextProfile: next, extractedLabels };
+}
+
 function inferDiagnosisOutcome(
   log: LogAttachment | undefined,
-  symptom: string
+  profile: FaultProfile
 ): {
   title: string;
   stationName: string;
@@ -211,13 +521,13 @@ function inferDiagnosisOutcome(
   confidence: number;
   riskScore: number;
 } {
-  const text = `${log?.name || ''} ${log?.stationHint || ''} ${log?.deviceHint || ''} ${log?.scenarioHint || ''} ${symptom}`.toLowerCase();
+  const combined = `${log?.name || ''} ${log?.stationHint || ''} ${log?.deviceHint || ''} ${log?.scenarioHint || ''} ${profile.faultDevice} ${profile.deviceType} ${profile.componentModel} ${profile.alarmId} ${profile.metricStatus} ${profile.deviceState} ${profile.faultSymptom}`.toLowerCase();
 
-  if (text.includes('无功') || text.includes('过压') || text.includes('跳闸') || text.includes('200mwh')) {
+  if (combined.includes('无功') || combined.includes('过压') || combined.includes('跳闸') || combined.includes('200mwh') || combined.includes('alm-pcs-ov')) {
     return {
       title: `${log?.stationHint || '某 200MWh 储能局点'} 夜间无功电压调节超调跳闸诊断`,
       stationName: log?.stationHint || '某 200MWh 储能示范站',
-      targetDevice: log?.deviceHint || 'PCS 控制器阵列 (30 台 PCS)',
+      targetDevice: profile.faultDevice || log?.deviceHint || `${profile.deviceType || 'PCS 控制器'} (${profile.componentModel || 'V200R024C10SPC100'})`,
       scenario: '弱电网无功电压调节超调与过压跳闸分析',
       model: '电力电子高频开关与无功环路稳定性仿真引擎 V3.1',
       rootCause:
@@ -227,7 +537,7 @@ function inferDiagnosisOutcome(
     };
   }
 
-  if (text.includes('微短路') || text.includes('自放电') || text.includes('静置') || text.includes('cell#16')) {
+  if (combined.includes('微短路') || combined.includes('自放电') || combined.includes('静置') || combined.includes('cell#16') || combined.includes('alm-cell-ms')) {
     return {
       title: `${log?.stationHint || '盐城大丰共享储能站'} 电芯微短路自放电特征诊断`,
       stationName: log?.stationHint || '盐城大丰 30MW/60MWh 共享储能电站',
@@ -241,7 +551,7 @@ function inferDiagnosisOutcome(
     };
   }
 
-  if (text.includes('谐波') || text.includes('igbt') || text.includes('电容') || text.includes('pcs')) {
+  if (combined.includes('谐波') || combined.includes('igbt') || combined.includes('电容') || combined.includes('thdu') || combined.includes('alm-igbt-ot')) {
     return {
       title: `${log?.stationHint || '无锡高新用户侧站'} PCS 谐波超标与 IGBT 热阻诊断`,
       stationName: log?.stationHint || '无锡高新 20MW/40MWh 用户侧电站',
@@ -255,7 +565,7 @@ function inferDiagnosisOutcome(
     };
   }
 
-  if (text.includes('绝缘') || text.includes('对地') || text.includes('漏电') || text.includes('高湿')) {
+  if (combined.includes('绝缘') || combined.includes('对地') || combined.includes('漏电') || combined.includes('高湿') || combined.includes('alm-imd-low')) {
     return {
       title: `${log?.stationHint || '储能示范站'} 直流母线对地绝缘阻抗骤降诊断`,
       stationName: log?.stationHint || '南通如东 50MW/100MWh 储能电站',
@@ -269,7 +579,7 @@ function inferDiagnosisOutcome(
     };
   }
 
-  if (text.includes('soc') || text.includes('一致性') || text.includes('soh') || text.includes('容量') || text.includes('不均衡')) {
+  if (combined.includes('soc') || combined.includes('一致性') || combined.includes('soh') || combined.includes('容量') || combined.includes('不均衡')) {
     return {
       title: `${log?.stationHint || '常州金坛站'} SOC 一致性离散与容量校准诊断`,
       stationName: log?.stationHint || '常州金坛 100MW/200MWh 储能电站',
@@ -283,7 +593,7 @@ function inferDiagnosisOutcome(
     };
   }
 
-  if (text.includes('液冷') || text.includes('压力') || text.includes('渗漏')) {
+  if (combined.includes('液冷') || combined.includes('压力') || combined.includes('渗漏') || combined.includes('chiller')) {
     return {
       title: `${log?.stationHint || '储能电站'} 液冷管路稳态压力衰减诊断`,
       stationName: log?.stationHint || '南通如东 50MW/100MWh 储能电站',
@@ -298,9 +608,9 @@ function inferDiagnosisOutcome(
   }
 
   return {
-    title: `${log?.stationHint || '南通如东站'} ${log?.deviceHint || '02#舱-03模组'} 温升与接触内阻诊断`,
+    title: `${log?.stationHint || '南通如东站'} ${profile.faultDevice || log?.deviceHint || '02#舱-03模组'} 温升与接触内阻诊断`,
     stationName: log?.stationHint || '南通如东 50MW/100MWh 储能电站',
-    targetDevice: log?.deviceHint || '02#舱 - Rack 04 - 03#电池插箱',
+    targetDevice: profile.faultDevice || log?.deviceHint || '02#舱 - Rack 04 - 03#电池插箱',
     scenario: '极柱过热与接触内阻劣变分析',
     model: '电化学机理与多物理场大模型混合分析引擎 V4.2',
     rootCause:
@@ -315,7 +625,7 @@ function sessionToTask(s: DiagnosisSession): DiagnosisTask {
     id: s.id,
     name: s.title,
     stationName: s.stationName,
-    targetDevice: s.targetDevice,
+    targetDevice: s.faultProfile.faultDevice || s.targetDevice,
     scenario: s.scenario,
     model: s.model,
     status: s.status === '待输入' ? '分析中' : s.status,
@@ -329,8 +639,445 @@ function sessionToTask(s: DiagnosisSession): DiagnosisTask {
     logFileName: s.uploadedLog?.name || '现场时序录波包.bms_log',
     logFileSize: s.uploadedLog?.size || '14.8 MB',
     hasReport: s.hasReport,
-    symptomDetail: s.symptomDescription
+    symptomDetail: s.faultProfile.faultSymptom,
+    deviceType: s.faultProfile.deviceType,
+    componentModel: s.faultProfile.componentModel,
+    alarmId: s.faultProfile.alarmId,
+    metricSummary: s.faultProfile.metricStatus,
+    deviceState: s.faultProfile.deviceState,
+    faultTime: s.faultProfile.faultTime
   };
+}
+
+interface SimilarCaseItem {
+  id: string;
+  title: string;
+  stationName: string;
+  targetDevice: string;
+  occurredAt: string;
+  similarity: number;
+  matchedFeatures: string[];
+  rootCauseSummary: string;
+  resolutionEffect: string;
+  taskSnapshot: DiagnosisTask;
+}
+
+function buildSimilarCases(task: DiagnosisTask): SimilarCaseItem[] {
+  const combined = `${task.name} ${task.scenario} ${task.rootCause} ${task.targetDevice} ${task.deviceType || ''} ${task.alarmId || ''} ${task.symptomDetail || ''}`.toLowerCase();
+
+  let candidates: SimilarCaseItem[] = [];
+
+  if (combined.includes('无功') || combined.includes('过压') || combined.includes('跳闸') || combined.includes('200mwh') || combined.includes('alm-pcs-ov')) {
+    candidates = [
+      {
+        id: 'CASE-2025-1108',
+        title: '西北某 150MWh 共享储能站夜间弱电网无功调节振荡过压跳闸',
+        stationName: '宁夏吴忠 75MW/150MWh 共享储能站',
+        targetDevice: 'PCS 控制器阵列 (1#~24# PCS)',
+        occurredAt: '2025-11-08 23:06:14',
+        similarity: 94.6,
+        matchedFeatures: ['设备类型一致 (PCS)', '弱电网无功增益 Kp 偏高', '交流过压 >115% 跳闸波形同源'],
+        rootCauseSummary: 'V200R024C10SPC100 版本在弱网高阻抗馈线工况下无功比例增益 Kp=8 阻尼不足，引发 Q/V 闭环超调摆动触发 AC 过压保护。',
+        resolutionEffect: '下调 Kp 至 5/10 并升级 SPC120 修复版后，连续运行 210 天无夜间无功振荡跳闸。',
+        taskSnapshot: {
+          id: 'CASE-2025-1108',
+          name: '宁夏吴忠 150MWh 站夜间弱电网无功调节振荡跳闸',
+          stationName: '宁夏吴忠 75MW/150MWh 共享储能站',
+          targetDevice: 'PCS 控制器阵列 (1#~24# PCS)',
+          scenario: '弱电网无功电压调节超调与过压跳闸分析',
+          model: '电力电子高频开关与无功环路稳定性仿真引擎 V3.1',
+          status: '已完成',
+          progress: 100,
+          stageText: '历史闭环归档案例',
+          confidence: 96.4,
+          riskScore: 94,
+          rootCause: 'PCS 控制器 V200R024C10SPC100 无功增益 Kp=8 偏高，弱电网下引发无功摆动抬升电压过压跳闸。',
+          createdAt: '2025-11-08 23:12:00',
+          duration: '1.5 秒',
+          logFileName: '吴忠储能站_夜间弱网无功跳闸录波.zip',
+          logFileSize: '18.2 MB',
+          hasReport: true,
+          deviceType: '储能变流器 (PCS)',
+          componentModel: 'PCS 控制器 V200R024C10SPC100',
+          alarmId: 'ALM-PCS-OV-108',
+          faultTime: '2025-11-08 23:06:14',
+          deviceState: '夜间低负荷弱电网无功调压并网工况',
+          metricSummary: '交流电压峰值 116.2%pu，无功指令振荡 15 次/min，CPU 占用 76%',
+          symptomDetail: '夜间低负荷调压阶段 14/24 台 PCS 触发 AC_OVERVOLTAGE_TRIP 保护跳闸。'
+        }
+      },
+      {
+        id: 'CASE-2026-0219',
+        title: '青海海西光伏配储局点低短路比电网无功超调电压越限事件',
+        stationName: '青海格尔木 100MW/200MWh 配储电站',
+        targetDevice: '03#升压变对应 16 台集中式 PCS',
+        occurredAt: '2026-02-19 01:42:30',
+        similarity: 88.3,
+        matchedFeatures: ['弱网高阻抗工况', 'CPU 峰值伴随调压波动', '夜间无功越限告警'],
+        rootCauseSummary: '深夜光伏停机后电网短路比 SCR 降至 1.8，PCS 沿用日间高增益调压参数引发连续无功过冲与母线过压。',
+        resolutionEffect: '切换弱网稳健阻尼参数模板并分批并网，电压波动幅度由 ±14% 收敛至 ±1.8%。',
+        taskSnapshot: {
+          id: 'CASE-2026-0219',
+          name: '青海格尔木站低短路比电网无功超调电压越限',
+          stationName: '青海格尔木 100MW/200MWh 配储电站',
+          targetDevice: '03#升压变 - PCS 阵列',
+          scenario: '弱电网无功电压调节超调与过压跳闸分析',
+          model: '电力电子高频开关与无功环路稳定性仿真引擎 V3.1',
+          status: '已完成',
+          progress: 100,
+          stageText: '历史闭环归档案例',
+          confidence: 95.1,
+          riskScore: 90,
+          rootCause: '弱网 SCR=1.8 工况下无功闭环增益偏高，引起母线电压抬升并触发部分单元过压闭锁。',
+          createdAt: '2026-02-19 01:50:10',
+          duration: '1.7 秒',
+          logFileName: '格尔木_03变PCS夜间调压波形.zip',
+          logFileSize: '16.5 MB',
+          hasReport: true,
+          deviceType: '储能变流器 (PCS)',
+          componentModel: 'PCS 控制器 V200R024C10SPC100',
+          alarmId: 'ALM-PCS-OV-108',
+          faultTime: '2026-02-19 01:42:30',
+          deviceState: '夜间低负荷无功支撑工况',
+          metricSummary: 'SCR=1.8，交流电压峰值 115.4%pu，Kp=8/10',
+          symptomDetail: '凌晨无功下发阶跃指令后电压超调摆动，10 台 PCS 过压跳闸。'
+        }
+      },
+      {
+        id: 'CASE-2026-0411',
+        title: '内蒙古乌兰察布站夜间 SVG/PCS 无功协同震荡过压退网',
+        stationName: '乌兰察布 50MW/100MWh 独立储能站',
+        targetDevice: 'PCS-01~20 群控系统',
+        occurredAt: '2026-04-11 22:51:09',
+        similarity: 82.7,
+        matchedFeatures: ['无功调节摆动', '过压保护动作', '控制器控制周期负载抬升'],
+        rootCauseSummary: 'AVC 与 PCS 本地无功环路响应带宽重叠，叠加高比例增益参数导致无功功率低频震荡并触发过压保护。',
+        resolutionEffect: '降低无功比例增益并启用阻尼补偿后，站点并通过电网 AGC/AVC 联调验收。',
+        taskSnapshot: {
+          id: 'CASE-2026-0411',
+          name: '乌兰察布站夜间无功协同震荡过压退网',
+          stationName: '乌兰察布 50MW/100MWh 独立储能站',
+          targetDevice: 'PCS-01~20 群控系统',
+          scenario: '弱电网无功电压调节超调与过压跳闸分析',
+          model: '电力电子高频开关与无功环路稳定性仿真引擎 V3.1',
+          status: '已完成',
+          progress: 100,
+          stageText: '历史闭环归档案例',
+          confidence: 93.8,
+          riskScore: 86,
+          rootCause: 'AVC 与 PCS 环路增益配置偏高引发无功震荡，交流侧瞬时过压触发跳闸。',
+          createdAt: '2026-04-11 23:02:00',
+          duration: '1.8 秒',
+          logFileName: '乌兰察布_无功协同震荡录波.zip',
+          logFileSize: '15.1 MB',
+          hasReport: true,
+          deviceType: '储能变流器 (PCS)',
+          componentModel: 'PCS 控制器 V200R024C10SPC100',
+          alarmId: 'ALM-PCS-OV-108',
+          faultTime: '2026-04-11 22:51:09',
+          deviceState: 'AVC 闭环调压运行工况',
+          metricSummary: '无功震荡幅值 ±24%，交流电压峰值 115.1%pu',
+          symptomDetail: '夜间 AVC 下发升压指令后无功功率持续摆动，部分 PCS 报交流过压脱网。'
+        }
+      }
+    ];
+  } else if (combined.includes('微短路') || combined.includes('自放电') || combined.includes('静置') || combined.includes('cell#16') || combined.includes('alm-cell-ms')) {
+    candidates = [
+      {
+        id: 'CASE-2026-0318',
+        title: '淮安金湖储能站 04#簇 Cell#09 静置期线性压降微短路案例',
+        stationName: '淮安金湖 40MW/80MWh 储能电站',
+        targetDevice: '03#舱 - 04#电池簇 - Cell#09',
+        occurredAt: '2026-03-18 07:45:00',
+        similarity: 93.8,
+        matchedFeatures: ['零电流静置线性压降', 'K 值超基线 8 倍以上', '电芯型号与热耦合特征一致'],
+        rootCauseSummary: '单体极耳毛刺刺穿隔膜形成稳定高阻微短路通道，静置自放电速率 K=2.65mV/h，同时伴随 1.1℃ 微弱温升。',
+        resolutionEffect: '提前隔离更换异常插箱，复检拆解确认极片隔膜存在局部析锂微短路点，成功避免热失控风险。',
+        taskSnapshot: {
+          id: 'CASE-2026-0318',
+          name: '淮安金湖站 04#簇 Cell#09 静置期微短路诊断',
+          stationName: '淮安金湖 40MW/80MWh 储能电站',
+          targetDevice: '03#舱 - 04#电池簇 - Cell#09',
+          scenario: '电芯微短路与绝缘劣变分析',
+          model: '伏安特性与自放电时序时相大模型 V3.8',
+          status: '已完成',
+          progress: 100,
+          stageText: '历史闭环归档案例',
+          confidence: 95.8,
+          riskScore: 89,
+          rootCause: 'Cell#09 静置自放电速率达 2.65mV/h，存在微观内短路通道。',
+          createdAt: '2026-03-18 08:10:00',
+          duration: '1.9 秒',
+          logFileName: '金湖站_04簇静置压降时序.csv',
+          logFileSize: '9.4 MB',
+          hasReport: true,
+          deviceType: '电池簇与模组 (BMS/Rack)',
+          faultTime: '2026-03-18 07:45:00',
+          alarmId: 'ALM-CELL-MS-316',
+          metricSummary: '静置压降 23.8mV/9h，K=2.65mV/h，簇内压差 62mV'
+        }
+      },
+      {
+        id: 'CASE-2025-1222',
+        title: '连云港灌云共享电站 02#簇单体库仑效率偏低与自放电异常',
+        stationName: '连云港灌云 60MW/120MWh 共享电站',
+        targetDevice: '01#舱 - 02#电池簇 - Cell#24',
+        occurredAt: '2025-12-22 06:20:00',
+        similarity: 86.4,
+        matchedFeatures: ['库仑效率降至 96.5%', '同簇压差连续 3 周扩大', '排除了均衡旁路漏电'],
+        rootCauseSummary: '单体电解液内部金属异物微导通导致自放电异常加快，夜间静置压降斜率为同簇均值 7.9 倍。',
+        resolutionEffect: '停簇锁定故障模组并完成备件更换，整簇可用容量恢复至 98.4%。',
+        taskSnapshot: {
+          id: 'CASE-2025-1222',
+          name: '连云港灌云站 02#簇单体自放电异常诊断',
+          stationName: '连云港灌云 60MW/120MWh 共享电站',
+          targetDevice: '01#舱 - 02#电池簇 - Cell#24',
+          scenario: '电芯微短路与绝缘劣变分析',
+          model: '伏安特性与自放电时序时相大模型 V3.8',
+          status: '已完成',
+          progress: 100,
+          stageText: '历史闭环归档案例',
+          confidence: 94.3,
+          riskScore: 84,
+          rootCause: 'Cell#24 内部微漏电通道引起持续自放电及库仑效率跌落。',
+          createdAt: '2025-12-22 06:40:00',
+          duration: '2.0 秒',
+          logFileName: '灌云站_02簇库仑效率曲线.csv',
+          logFileSize: '7.8 MB',
+          hasReport: true,
+          deviceType: '电池簇与模组 (BMS/Rack)',
+          faultTime: '2025-12-22 06:20:00',
+          alarmId: 'ALM-CELL-MS-316',
+          metricSummary: 'K=2.38mV/h，库仑效率 96.5%'
+        }
+      }
+    ];
+  } else if (combined.includes('谐波') || combined.includes('igbt') || combined.includes('电容') || combined.includes('thdu') || combined.includes('alm-igbt-ot')) {
+    candidates = [
+      {
+        id: 'CASE-2026-0114',
+        title: '苏州工业园用户侧储能站 PCS-02 LCL 滤波电容容衰与 IGBT 过温案例',
+        stationName: '苏州工业园 15MW/30MWh 用户侧电站',
+        targetDevice: 'PCS-02 变流器柜',
+        occurredAt: '2026-01-14 14:40:00',
+        similarity: 92.5,
+        matchedFeatures: ['开关次谐波 THDu 逼近 5%', '单相 IGBT 温偏 >10℃', 'LCL 谐振点偏移特征一致'],
+        rootCauseSummary: '交流侧 C 组滤波电容容值衰减 26.5%，引起谐波电流放大并叠加散热风道积尘，使 B 相 IGBT 壳温升高 10.8℃。',
+        resolutionEffect: '更换滤波电容模组并清理风道后，THDu 回落至 1.9%，IGBT 满载温度下降 13.5℃。',
+        taskSnapshot: {
+          id: 'CASE-2026-0114',
+          name: '苏州工业园站 PCS-02 滤波电容衰减与 IGBT 过温',
+          stationName: '苏州工业园 15MW/30MWh 用户侧电站',
+          targetDevice: 'PCS-02 变流器柜',
+          scenario: '变流器电气谐波与热阻分析',
+          model: '电力电子高频开关动态仿真模型 V2.5',
+          status: '已完成',
+          progress: 100,
+          stageText: '历史闭环归档案例',
+          confidence: 94.8,
+          riskScore: 78,
+          rootCause: 'LCL 交流滤波电容容值衰减 26.5%，谐波放大及热阻上升导致 IGBT 触发降额保护。',
+          createdAt: '2026-01-14 15:05:00',
+          duration: '2.4 秒',
+          logFileName: '苏州工业园_PCS02_高频谐波录波.zip',
+          logFileSize: '20.1 MB',
+          hasReport: true,
+          deviceType: '储能变流器 (PCS)',
+          faultTime: '2026-01-14 14:40:00',
+          alarmId: 'ALM-IGBT-OT-509',
+          metricSummary: 'THDu=4.6%，B 相 IGBT 壳温 78.2℃'
+        }
+      },
+      {
+        id: 'CASE-2025-1009',
+        title: '杭州滨江工商业储能站集中式 PCS 高次谐波畸变超标诊断',
+        stationName: '杭州滨江 10MW/20MWh 工商业储能站',
+        targetDevice: 'PCS-01 机柜',
+        occurredAt: '2025-10-09 16:12:00',
+        similarity: 84.9,
+        matchedFeatures: ['高功率调峰期谐波抬升', '相间温差 >9℃', 'LCL 滤波组件同型号'],
+        rootCauseSummary: '滤波电容长期高纹波电流运行产生金属化膜局部自愈容衰，高次谐波阻抗失配触发设备降额运行。',
+        resolutionEffect: '更换受损电容支路并通过电能质量测试，恢复 100% 额定调峰输出。',
+        taskSnapshot: {
+          id: 'CASE-2025-1009',
+          name: '杭州滨江站 PCS-01 高次谐波畸变超标诊断',
+          stationName: '杭州滨江 10MW/20MWh 工商业储能站',
+          targetDevice: 'PCS-01 机柜',
+          scenario: '变流器电气谐波与热阻分析',
+          model: '电力电子高频开关动态仿真模型 V2.5',
+          status: '已完成',
+          progress: 100,
+          stageText: '历史闭环归档案例',
+          confidence: 93.1,
+          riskScore: 74,
+          rootCause: '交流滤波支路电容容值下降引起谐波电流增大，导致器件附加损耗升温。',
+          createdAt: '2025-10-09 16:30:00',
+          duration: '2.6 秒',
+          logFileName: '滨江站_PCS01谐波采样.zip',
+          logFileSize: '19.0 MB',
+          hasReport: true,
+          deviceType: '储能变流器 (PCS)',
+          faultTime: '2025-10-09 16:12:00',
+          alarmId: 'ALM-IGBT-OT-509',
+          metricSummary: 'THDu=4.5%，温偏 +9.6℃'
+        }
+      }
+    ];
+  } else {
+    candidates = [
+      {
+        id: 'CASE-2026-0504',
+        title: '扬州仪征储能电站 01#舱 Rack 02 极柱螺栓力矩衰减温升异常案例',
+        stationName: '扬州仪征 50MW/100MWh 储能电站',
+        targetDevice: '01#舱 - Rack 02 - 05#电池模组',
+        occurredAt: '2026-05-04 09:42:00',
+        similarity: 93.4,
+        matchedFeatures: ['0.5C 大电流放电触发', 'ΔT>8℃ 局域极柱温升', 'I²R 焦耳热压降偏移特征吻合'],
+        rootCauseSummary: '05#模组正极铜排连接螺栓力矩衰退至 4.5N·m（标准 10.0N·m），接触电阻升至 0.81mΩ 导致大电流下剧烈发热。',
+        resolutionEffect: '打磨氧化膜并按 10.0N·m 力矩复紧后，满功率放电同簇温差收敛至 2.4℃。',
+        taskSnapshot: {
+          id: 'CASE-2026-0504',
+          name: '扬州仪征站 01#舱 Rack 02 极柱温升与接触内阻诊断',
+          stationName: '扬州仪征 50MW/100MWh 储能电站',
+          targetDevice: '01#舱 - Rack 02 - 05#电池模组',
+          scenario: '极柱过热与接触内阻劣变分析',
+          model: '电化学机理与多物理场大模型混合分析引擎 V4.2',
+          status: '已完成',
+          progress: 100,
+          stageText: '历史闭环归档案例',
+          confidence: 97.2,
+          riskScore: 91,
+          rootCause: '正极连接螺栓力矩松动（4.5N·m）造成接触内阻倍增，大电流放电下焦耳热集中。',
+          createdAt: '2026-05-04 10:02:00',
+          duration: '1.5 秒',
+          logFileName: '仪征站_01舱Rack02_放电温升.bms_log',
+          logFileSize: '13.6 MB',
+          hasReport: true,
+          deviceType: '电池簇与模组 (BMS/Rack)',
+          faultTime: '2026-05-04 09:42:00',
+          alarmId: 'ALM-BMS-TD-204',
+          metricSummary: '极柱温度 42.9℃，同簇温差 ΔT=8.9℃，压降偏移 62mV'
+        }
+      },
+      {
+        id: 'CASE-2025-1127',
+        title: '镇江丹徒电网侧储能站 03#舱高压铜排搭接面氧化微发热预警',
+        stationName: '镇江丹徒 30MW/60MWh 储能电站',
+        targetDevice: '03#舱 - Rack 06 - 02#插箱',
+        occurredAt: '2025-11-27 18:15:00',
+        similarity: 85.8,
+        matchedFeatures: ['放电末段温升斜率 >0.3℃/min', '排除液冷流量不足', '与电流平方高度正相关'],
+        rootCauseSummary: '插箱输出端子垫片压接偏斜引发接触电阻偏大（0.72mΩ），大倍率工况下形成持续局域温差。',
+        resolutionEffect: '停簇更换镀银垫片并重新定力矩紧固，接触压降恢复正常基线（<12mV）。',
+        taskSnapshot: {
+          id: 'CASE-2025-1127',
+          name: '镇江丹徒站 03#舱高压搭接面温升预警诊断',
+          stationName: '镇江丹徒 30MW/60MWh 储能电站',
+          targetDevice: '03#舱 - Rack 06 - 02#插箱',
+          scenario: '极柱过热与接触内阻劣变分析',
+          model: '电化学机理与多物理场大模型混合分析引擎 V4.2',
+          status: '已完成',
+          progress: 100,
+          stageText: '历史闭环归档案例',
+          confidence: 95.6,
+          riskScore: 86,
+          rootCause: '输出端子垫片压接不良引起接触电阻升高及局域焦耳热温升。',
+          createdAt: '2025-11-27 18:30:00',
+          duration: '1.6 秒',
+          logFileName: '丹徒站_03舱Rack06_热管理时序.bms_log',
+          logFileSize: '12.1 MB',
+          hasReport: true,
+          deviceType: '电池簇与模组 (BMS/Rack)',
+          faultTime: '2025-11-27 18:15:00',
+          alarmId: 'ALM-BMS-TD-204',
+          metricSummary: '温升斜率 0.34℃/min，温差 ΔT=8.2℃'
+        }
+      },
+      {
+        id: 'CASE-2025-0915',
+        title: '泰州靖江站电池簇满充前单体压降异常与端子温偏协同排查',
+        stationName: '泰州靖江 25MW/50MWh 储能电站',
+        targetDevice: '02#舱 - Rack 01 - 08#电池模组',
+        occurredAt: '2025-09-15 10:05:00',
+        similarity: 81.9,
+        matchedFeatures: ['IR 压降与温升同步突变', '相邻电芯温度梯度正常'],
+        rootCauseSummary: '模组级联高压采集线束铜鼻压接微松，充放电双向产生额外欧姆压降并伴随温升偏移。',
+        resolutionEffect: '现场返工压接铜鼻并涂抹导电膏复紧后，运行监测指标完全平稳。',
+        taskSnapshot: {
+          id: 'CASE-2025-0915',
+          name: '泰州靖江站电池簇 IR 压降与端子温偏协同诊断',
+          stationName: '泰州靖江 25MW/50MWh 储能电站',
+          targetDevice: '02#舱 - Rack 01 - 08#电池模组',
+          scenario: '极柱过热与接触内阻劣变分析',
+          model: '电化学机理与多物理场大模型混合分析引擎 V4.2',
+          status: '已完成',
+          progress: 100,
+          stageText: '历史闭环归档案例',
+          confidence: 93.4,
+          riskScore: 82,
+          rootCause: '模组铜鼻压接电阻偏高导致充放电双向压降偏大与局域发热。',
+          createdAt: '2025-09-15 10:22:00',
+          duration: '1.7 秒',
+          logFileName: '靖江站_Rack01_IR压降曲线.bms_log',
+          logFileSize: '11.4 MB',
+          hasReport: true,
+          deviceType: '电池簇与模组 (BMS/Rack)',
+          faultTime: '2025-09-15 10:05:00',
+          alarmId: 'ALM-BMS-TD-204',
+          metricSummary: 'IR 压降偏移 54mV，局部温差 ΔT=7.8℃'
+        }
+      }
+    ];
+  }
+
+  return candidates.filter((c) => c.similarity > 80).sort((a, b) => b.similarity - a.similarity);
+}
+
+function buildCompletedAgentSteps(
+  logName: string,
+  frames: string,
+  profile: FaultProfile,
+  confidence: number,
+  tShort: string
+): AgentStep[] {
+  return [
+    {
+      id: 'step-1',
+      phase: '阶段 1/4 · 离线日志解码与告警锚点对齐',
+      actionLabel: 'parse_offline_logs',
+      status: 'done',
+      detail: `读取离线包【${logName}】，对齐 ${profile.alarmId || '异常触发时刻'} 前后高精度遥测帧。`,
+      finding: `完成 ${frames} 解析，通道完整率 99.8%，已锁定异常突变时间窗口。`,
+      timestamp: tShort
+    },
+    {
+      id: 'step-2',
+      phase: '阶段 2/4 · 设备基线核查与指标越限比对',
+      actionLabel: 'query_baseline_profile',
+      status: 'done',
+      detail: `检索【${profile.faultDevice || '目标设备'} (${profile.deviceType || '储能设备'}) · ${profile.componentModel || '标准组件'}】稳健参数基线，比对关键指标（${profile.metricStatus || '实测越限指标'}）。`,
+      finding: `确认关键特征持续偏离安全基线，排除采样通道零漂与单点误报。`,
+      timestamp: tShort
+    },
+    {
+      id: 'step-3',
+      phase: '阶段 3/4 · 多物理场机理反演与排除验证',
+      actionLabel: 'run_mechanism_solver',
+      status: 'done',
+      detail: `结合设备当前状态（${profile.deviceState || '告警响应中'}），开展多物理场反演计算并交叉排除竞争假设。`,
+      finding: `根因假设收敛至单一高置信度结论（置信度 ${confidence}%）。`,
+      timestamp: tShort
+    },
+    {
+      id: 'step-4',
+      phase: '阶段 4/4 · 根因定界与现网离线报告合成',
+      actionLabel: 'synthesize_diagnosis_report',
+      status: 'done',
+      detail: '合成故障传播链泳道图、配置核对表、关键时间戳日志、时序曲线及现场恢复 SOP。',
+      finding: '标准化现网离线诊断报告已输出至对话区。',
+      timestamp: tShort
+    }
+  ];
 }
 
 function buildInitialHistoricalSessions(): DiagnosisSession[] {
@@ -347,7 +1094,7 @@ function buildInitialHistoricalSessions(): DiagnosisSession[] {
     createdAt: string;
     duration: string;
     log: LogAttachment;
-    symptom: string;
+    profile: FaultProfile;
   }> = [
     {
       id: 'DIAG-2026-0825-00',
@@ -363,7 +1110,7 @@ function buildInitialHistoricalSessions(): DiagnosisSession[] {
       createdAt: '2026-08-25 22:18:40',
       duration: '1.6 秒',
       log: SAMPLE_LOG_PRESETS[0],
-      symptom: '夜间低负荷无功电压调节期间，30 台 PCS 中 18 台报过压/调压振荡保护跳闸，对应子阵退出并网运行。'
+      profile: SAMPLE_LOG_PRESETS[0].sampleProfile
     },
     {
       id: 'DIAG-2026-0825-01',
@@ -379,7 +1126,7 @@ function buildInitialHistoricalSessions(): DiagnosisSession[] {
       createdAt: '2026-08-25 10:15:20',
       duration: '1.4 秒',
       log: SAMPLE_LOG_PRESETS[1],
-      symptom: '0.5C 高峰放电 25 分钟后，03#模组正极柱局部温度攀升至 43.6℃，较同簇高出 9.4℃ 并伴随 68mV 压降。'
+      profile: SAMPLE_LOG_PRESETS[1].sampleProfile
     },
     {
       id: 'DIAG-2026-0825-02',
@@ -395,7 +1142,7 @@ function buildInitialHistoricalSessions(): DiagnosisSession[] {
       createdAt: '2026-08-25 09:30:11',
       duration: '2.1 秒',
       log: SAMPLE_LOG_PRESETS[2],
-      symptom: '夜间静置 9 小时期间 Cell#16 开路电压持续跌落 25.2mV，簇内压差扩至 68mV。'
+      profile: SAMPLE_LOG_PRESETS[2].sampleProfile
     },
     {
       id: 'DIAG-2026-0824-03',
@@ -411,7 +1158,7 @@ function buildInitialHistoricalSessions(): DiagnosisSession[] {
       createdAt: '2026-08-24 16:30:00',
       duration: '3.2 秒',
       log: SAMPLE_LOG_PRESETS[3],
-      symptom: '高功率并网输出时网侧 THDu 升至 4.8%，B 相 IGBT 散热器温度偏高 11.2℃。'
+      profile: SAMPLE_LOG_PRESETS[3].sampleProfile
     },
     {
       id: 'DIAG-2026-0824-04',
@@ -433,7 +1180,16 @@ function buildInitialHistoricalSessions(): DiagnosisSession[] {
         frames: '240,000 帧循环数据',
         timeRange: '2026-08-24 06:00:00 ~ 14:00:00'
       },
-      symptom: '充放电末端出现单体电压提前触顶截止，整簇可用容量吞吐深度缩水 7.8%。'
+      profile: {
+        deviceType: '电池簇与模组 (BMS/Rack)',
+        faultDevice: '01#储能舱 - 全簇一致性',
+        faultTime: '2026-08-24 13:55:00',
+        componentModel: 'LFP-280Ah 电池簇 / EMS-V4.0',
+        alarmId: 'ALM-BMS-SOC-112',
+        metricStatus: '末端可用容量分散度 6.2%，满充压差 68mV，SOH 95.6%',
+        deviceState: '连续 45 天浅充浅放未满充校准工况',
+        faultSymptom: '充放电末端出现单体电压提前触顶截止保护，有效吞吐深度缩水 7.8%。'
+      }
     }
   ];
 
@@ -447,6 +1203,31 @@ function buildInitialHistoricalSessions(): DiagnosisSession[] {
       scenario: item.scenario,
       model: item.model,
       status: '已完成',
+      workflowStage: 'completed',
+      logParseProgress: 100,
+      logParseSteps: [
+        {
+          id: 'parse-1',
+          label: '文件结构校验与压缩分帧解码',
+          action: 'verify_archive_headers',
+          status: 'done',
+          detail: `已完成 ${item.log.name}（${item.log.size}）分帧解压校验`
+        },
+        {
+          id: 'parse-2',
+          label: '时序通道时钟对齐与噪声清洗',
+          action: 'align_telemetry_clocks',
+          status: 'done',
+          detail: `已完成 ${item.log.samplingRate} 采样通道对齐`
+        },
+        {
+          id: 'parse-3',
+          label: '故障时间窗与告警锚点索引提取',
+          action: 'extract_anomaly_windows',
+          status: 'done',
+          detail: `成功提取 ${item.log.frames}，覆盖 ${item.log.timeRange}`
+        }
+      ],
       progress: 100,
       stageText: '根因定界与现网离线诊断报告已生成',
       confidence: item.confidence,
@@ -455,8 +1236,8 @@ function buildInitialHistoricalSessions(): DiagnosisSession[] {
       createdAt: item.createdAt,
       duration: item.duration,
       uploadedLog: item.log,
-      symptomDescription: item.symptom,
-      clarifiedDetail: true,
+      faultProfile: item.profile,
+      agentSteps: buildCompletedAgentSteps(item.log.name, item.log.frames, item.profile, item.confidence, tShort),
       hasReport: true,
       messages: [
         {
@@ -464,22 +1245,23 @@ function buildInitialHistoricalSessions(): DiagnosisSession[] {
           role: 'assistant',
           timestamp: tShort,
           kind: 'greeting',
-          content: '您好，我是储能 AI 机理诊断助手。请上传离线录波/运行日志，并描述现场故障现象，我将引导您完成定位分析并生成诊断报告。'
+          content:
+            '您好，我是储能 AI 机理诊断助手。请先上传离线故障日志并完成解析，随后在对话框描述故障现象，系统将自动提取槽位并生成故障信息清单。'
         },
         {
           id: `${item.id}-m2`,
           role: 'user',
           timestamp: tShort,
           kind: 'text',
-          content: `已上传离线日志并反馈现象：${item.symptom}`,
+          content: `设备类型：${item.profile.deviceType}\n故障设备：${item.profile.faultDevice}\n故障发生时间：${item.profile.faultTime}\n组件型号：${item.profile.componentModel}\n告警 ID：${item.profile.alarmId}\n故障发生时设备状态：${item.profile.deviceState}\n关键指标：${item.profile.metricStatus}\n故障现象：${item.profile.faultSymptom}`,
           attachment: item.log
         },
         {
           id: `${item.id}-m3`,
           role: 'assistant',
           timestamp: tShort,
-          kind: 'pipeline',
-          content: `已完成多物理场机理反演与时序证据对齐（耗时 ${item.duration}）。`,
+          kind: 'agent_progress',
+          content: `Agent 已完成 4 阶段关联分析与多物理场反演（耗时 ${item.duration}）：`,
           pipelineTaskId: item.id
         },
         {
@@ -487,7 +1269,7 @@ function buildInitialHistoricalSessions(): DiagnosisSession[] {
           role: 'assistant',
           timestamp: tShort,
           kind: 'result',
-          content: `诊断已完成，综合置信度 ${item.confidence}%。核心根因结论及现场恢复策略如下，您可以随时在对话中继续追问细节或查看完整诊断报告。`,
+          content: `诊断已完成，综合置信度 ${item.confidence}%。标准化现网离线诊断报告已为您直接呈现在下方：`,
           resultTaskId: item.id,
           quickOptions: [
             { label: '为什么排除其他类似故障？', value: '为什么排除了其他类似故障？', action: 'ask_followup' },
@@ -510,15 +1292,18 @@ function createFreshSession(seqNum: number): DiagnosisSession {
     scenario: '待匹配诊断场景',
     model: '电化学机理与多物理场大模型混合分析引擎 V4.2',
     status: '待输入',
+    workflowStage: 'awaiting_upload',
+    logParseProgress: 0,
+    logParseSteps: [],
     progress: 0,
-    stageText: '等待上传离线日志与故障现象',
+    stageText: '步骤 1：等待上传离线故障日志',
     confidence: 0,
     riskScore: 0,
     rootCause: '',
     createdAt: nowDateTimeStr(),
     duration: '—',
-    symptomDescription: '',
-    clarifiedDetail: false,
+    faultProfile: { ...EMPTY_FAULT_PROFILE },
+    agentSteps: [],
     hasReport: false,
     messages: [
       {
@@ -527,10 +1312,9 @@ function createFreshSession(seqNum: number): DiagnosisSession {
         timestamp: t,
         kind: 'greeting',
         content:
-          '已为您创建新的诊断对话。请先上传现场离线日志（支持 .bms_log / .csv / .zip / .dat / .log），或直接选择典型故障日志包；随后我将引导您确认故障现象并启动机理诊断。',
+          '已创建新的诊断对话。请先完成【步骤 1：上传离线故障日志】，系统将对日志进行分帧解码与时间窗解析；日志解析完成后，再进入【步骤 2】通过对话引导采集故障现象并确认诊断清单。',
         showUploadDropzone: true,
-        showSamplePresets: true,
-        quickOptions: GUIDED_SYMPTOM_OPTIONS
+        showFaultCollector: false
       }
     ]
   };
@@ -556,9 +1340,10 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
   const [composerText, setComposerText] = useState('');
   const [isDragOverChat, setIsDragOverChat] = useState(false);
 
-  // 报告预览控制（弹窗 & 对话内展开）
+  // 全屏模态查看（可选快捷入口）
   const [activeReportTask, setActiveReportTask] = useState<DiagnosisTask | null>(null);
-  const [expandedInlineReports, setExpandedInlineReports] = useState<Record<string, boolean>>({});
+  // 相似案例详情模态查看
+  const [activeSimilarCase, setActiveSimilarCase] = useState<SimilarCaseItem | null>(null);
 
   // 顶部轻提示
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -584,12 +1369,19 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
     [sessions, activeSessionId]
   );
 
-  // 自动滚动至最新消息
+  // 自动滚动至最新消息/诊断进度
   useEffect(() => {
     if (chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
-  }, [activeSession?.id, activeSession?.messages.length, activeSession?.progress]);
+  }, [
+    activeSession?.id,
+    activeSession?.messages.length,
+    activeSession?.progress,
+    activeSession?.logParseProgress,
+    activeSession?.workflowStage,
+    activeSession?.agentSteps.map((s) => s.status).join(',')
+  ]);
 
   // 过滤历史对话任务列表
   const filteredSessions = useMemo(() => {
@@ -607,7 +1399,10 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
         s.stationName.toLowerCase().includes(q) ||
         s.targetDevice.toLowerCase().includes(q) ||
         s.rootCause.toLowerCase().includes(q) ||
-        s.symptomDescription.toLowerCase().includes(q) ||
+        s.faultProfile.faultSymptom.toLowerCase().includes(q) ||
+        s.faultProfile.faultDevice.toLowerCase().includes(q) ||
+        s.faultProfile.alarmId.toLowerCase().includes(q) ||
+        s.faultProfile.deviceType.toLowerCase().includes(q) ||
         (s.uploadedLog?.name || '').toLowerCase().includes(q);
 
       return matchStatus && matchQuery;
@@ -648,18 +1443,41 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
       size: `${sizeMb} MB`,
       samplingRate: isPcs ? '1 kHz (自动对齐)' : '100 Hz (微秒级解析)',
       frames: isPcs ? '约 240,000 帧高频波形' : '约 115,000 帧时序数据',
-      timeRange: '2026-08-25 08:00:00 ~ 10:30:00'
+      timeRange: '2026-08-25 08:00:00 ~ 10:30:00',
+      stationHint: isPcs ? '某 200MWh 储能示范站' : '南通如东 50MW/100MWh 储能电站',
+      deviceHint: isPcs ? 'PCS 控制器阵列' : '02#电池舱 - Rack 04'
     };
   };
 
-  // 处理在对话中载入离线日志（本地上传或选择示例）
-  const handleAttachLogToSession = (sessionId: string, attachment: LogAttachment, autoPromptSymptom = true) => {
+  // 更新对话中的结构化故障要素字段
+  const handleUpdateFaultField = (sessionId: string, field: keyof FaultProfile, value: string) => {
+    updateSession(sessionId, (prev) => {
+      const nextProfile = { ...prev.faultProfile, [field]: value };
+      const missingReq = getMissingRequiredLabels(nextProfile);
+      const filledCount = countFilledFields(nextProfile);
+      return {
+        ...prev,
+        faultProfile: nextProfile,
+        targetDevice: nextProfile.faultDevice || prev.targetDevice,
+        stageText:
+          missingReq.length === 0
+            ? `必填项已齐备（共填写 ${filledCount}/${TOTAL_GUIDED_FIELDS} 项），可确认开始诊断`
+            : `待补全必填项：${missingReq.join('、')}`
+      };
+    });
+  };
+
+  // 处理在对话中上传离线日志（步骤 1：上传后先执行可观测的日志解析进度，解析完成后再进入步骤 2 对话引导）
+  const handleAttachLogToSession = (sessionId: string, attachment: LogAttachment) => {
     const target = sessions.find((s) => s.id === sessionId);
-    if (!target) return;
+    if (!target || target.workflowStage === 'parsing_log' || target.workflowStage === 'diagnosing') return;
 
     const t = nowTimeStr();
+    const wasCompleted = target.status === '已完成';
+    const parseMsgId = `${sessionId}-parse-${Date.now()}`;
+
     const userMsg: ChatMessage = {
-      id: `${sessionId}-u-${Date.now()}`,
+      id: `${sessionId}-u-log-${Date.now()}`,
       role: 'user',
       timestamp: t,
       kind: 'text',
@@ -667,52 +1485,155 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
       attachment
     };
 
-    const wasCompleted = target.status === '已完成';
-    const alreadyHasSymptom = !wasCompleted && target.symptomDescription.trim().length > 0;
-    const presetMatch = SAMPLE_LOG_PRESETS.find((p) => p.name === attachment.name);
+    const initialParseSteps: LogParseStep[] = [
+      {
+        id: 'parse-1',
+        label: '文件结构校验与压缩分帧解码',
+        action: 'verify_archive_headers',
+        status: 'running',
+        detail: `正在读取【${attachment.name}】（${attachment.size}）并校验波形/时序文件头...`
+      },
+      {
+        id: 'parse-2',
+        label: '时序通道时钟对齐与噪声清洗',
+        action: 'align_telemetry_clocks',
+        status: 'pending',
+        detail: `等待按 ${attachment.samplingRate} 进行采样点时钟重采样与异常通道清洗...`
+      },
+      {
+        id: 'parse-3',
+        label: '故障时间窗与告警锚点索引提取',
+        action: 'extract_anomaly_windows',
+        status: 'pending',
+        detail: '等待切分异常突变时间窗口并索引关键帧特征...'
+      }
+    ];
 
-    const assistantMsg: ChatMessage = alreadyHasSymptom
-      ? {
-          id: `${sessionId}-a-${Date.now() + 1}`,
-          role: 'assistant',
-          timestamp: t,
-          kind: 'symptom_guide',
-          content: `离线日志【${attachment.name}】已完成解析（${attachment.frames}，采样率 ${attachment.samplingRate}）。结合您刚才描述的现象“${target.symptomDescription}”，当前条件已齐备，您可以立即触发 AI 诊断流程或继续补充细节。`,
-          canTriggerDiagnosis: true
-        }
-      : {
-          id: `${sessionId}-a-${Date.now() + 1}`,
-          role: 'assistant',
-          timestamp: t,
-          kind: 'log_parsed',
-          content: `已完成离线日志【${attachment.name}】解析（提取 ${attachment.frames}，采样率 ${attachment.samplingRate}，时段 ${attachment.timeRange}）。为了精准锁定故障机理，请告诉我现场观察到的具体故障现象（例如告警名称、发生工况、异常部位或现象持续时间），也可以直接点选下方常见现象模板：`,
-          quickOptions: presetMatch
-            ? [
-                {
-                  label: `匹配日志现象：${presetMatch.scenarioHint}`,
-                  value: presetMatch.defaultSymptom,
-                  action: 'fill_symptom'
-                },
-                ...GUIDED_SYMPTOM_OPTIONS.slice(0, 3)
-              ]
-            : GUIDED_SYMPTOM_OPTIONS.slice(0, 4)
-        };
+    const parseMsg: ChatMessage = {
+      id: parseMsgId,
+      role: 'assistant',
+      timestamp: t,
+      kind: 'log_parse_progress',
+      content: `已接收离线日志【${attachment.name}】，正在执行步骤 1 故障日志解析，完成后将进入步骤 2 故障现象引导：`,
+      pipelineTaskId: sessionId
+    };
+
+    const nextProfile: FaultProfile = wasCompleted
+      ? { ...EMPTY_FAULT_PROFILE }
+      : { ...target.faultProfile };
 
     updateSession(sessionId, (prev) => ({
       ...prev,
       uploadedLog: attachment,
-      status: wasCompleted ? '待输入' : prev.status,
-      progress: wasCompleted ? 0 : prev.progress,
-      hasReport: wasCompleted ? false : prev.hasReport,
-      symptomDescription: wasCompleted ? '' : prev.symptomDescription,
-      clarifiedDetail: wasCompleted ? false : prev.clarifiedDetail,
-      stationName: attachment.stationHint || (prev.stationName === '待识别局点' ? '南通如东 50MW/100MWh 储能电站' : prev.stationName),
-      targetDevice: attachment.deviceHint || (prev.targetDevice === '待定界设备' ? '02#电池舱 - Rack 04' : prev.targetDevice),
-      stageText: alreadyHasSymptom ? '日志与现象已齐备，可启动诊断' : '日志已解析，等待输入故障现象',
-      messages: autoPromptSymptom ? [...prev.messages, userMsg, assistantMsg] : [...prev.messages, userMsg]
+      status: '待输入',
+      workflowStage: 'parsing_log',
+      logParseProgress: 18,
+      logParseSteps: initialParseSteps,
+      progress: 0,
+      hasReport: false,
+      agentSteps: [],
+      faultProfile: nextProfile,
+      stationName:
+        attachment.stationHint ||
+        (prev.stationName === '待识别局点' ? '南通如东 50MW/100MWh 储能电站' : prev.stationName),
+      targetDevice:
+        nextProfile.faultDevice ||
+        attachment.deviceHint ||
+        (prev.targetDevice === '待定界设备' ? '待识别故障设备' : prev.targetDevice),
+      stageText: '步骤 1：正在解析离线故障日志...',
+      messages: [...prev.messages, userMsg, parseMsg]
     }));
 
-    setToastMessage(`已成功载入并解析离线日志：${attachment.name}`);
+    setToastMessage(`已上传离线日志 ${attachment.name}，正在解析...`);
+
+    // 日志解析阶段 1 -> 阶段 2
+    const p1 = window.setTimeout(() => {
+      updateSession(sessionId, (prev) => ({
+        ...prev,
+        logParseProgress: 52,
+        stageText: '步骤 1：正在进行时序通道时钟对齐与噪声清洗...',
+        logParseSteps: prev.logParseSteps.map((st) =>
+          st.id === 'parse-1'
+            ? { ...st, status: 'done', detail: `文件结构校验通过，解码出 ${attachment.frames}` }
+            : st.id === 'parse-2'
+            ? { ...st, status: 'running', detail: `正在以 ${attachment.samplingRate} 对齐多源时序通道并剔除通信丢帧毛刺...` }
+            : st
+        )
+      }));
+    }, 650);
+
+    // 日志解析阶段 2 -> 阶段 3
+    const p2 = window.setTimeout(() => {
+      updateSession(sessionId, (prev) => ({
+        ...prev,
+        logParseProgress: 84,
+        stageText: '步骤 1：正在提取故障时间窗与告警锚点索引...',
+        logParseSteps: prev.logParseSteps.map((st) =>
+          st.id === 'parse-2'
+            ? { ...st, status: 'done', detail: `通道对齐完成，覆盖时段 ${attachment.timeRange}` }
+            : st.id === 'parse-3'
+            ? { ...st, status: 'running', detail: '正在定位异常越限突变点并建立故障特征索引...' }
+            : st
+        )
+      }));
+    }, 1350);
+
+    // 日志解析全部完成 -> 自动进入步骤 2：先通过对话框引导客户输入故障现象
+    const p3 = window.setTimeout(() => {
+      const doneTime = nowTimeStr();
+      const hasAnySlot = countFilledFields(nextProfile) > 0;
+      const guideMsg: ChatMessage = {
+        id: `${sessionId}-a-prompt-${Date.now()}`,
+        role: 'assistant',
+        timestamp: doneTime,
+        kind: hasAnySlot ? 'fault_guide' : 'symptom_prompt',
+        content: hasAnySlot
+          ? `步骤 1 故障日志解析完成（已提取 ${attachment.frames}，采样率 ${attachment.samplingRate}，时段 ${attachment.timeRange}）。\n\n已同步带入您此前输入的故障要素，请在下方【步骤 2：故障信息清单】中补充完善必填项（设备类型、故障设备、故障现象描述）与选填项后确认开始诊断。`
+          : `步骤 1 故障日志解析已完成（已提取 ${attachment.frames}，采样率 ${attachment.samplingRate}，覆盖时段 ${attachment.timeRange}）。\n\n现在进入【步骤 2】：请先在下方对话框中描述本次故障现象（建议说明**设备类型**、**故障设备**及**故障现象描述**，还可一并描述**故障发生时间**、**组件型号**、**告警 ID**、**故障发生时设备状态**、**关键指标情况**）。发送后我将自动提取关键槽位并生成故障信息清单供您完善确认。`,
+        showFaultCollector: hasAnySlot,
+        quickOptions: hasAnySlot
+          ? undefined
+          : [
+              {
+                label: '参考描述：PCS 控制器夜间无功调节过压跳闸',
+                value:
+                  '2026-08-25 22:14:23，储能变流器 PCS 控制器阵列 (1#~30# PCS) 在夜间弱网无功调压工况下，无功调节超调振荡导致交流电压峰值 >115%pu 触发 ALM-PCS-OV-108 过压保护跳闸，控制器版本 V200R024C10SPC100。',
+                action: 'fill_composer'
+              },
+              {
+                label: '参考描述：电池舱 Rack 04 模组极柱温升偏高',
+                value:
+                  '2026-08-25 09:18:00，电池簇与模组 02#舱 - Rack 04 - 03#电池插箱在 0.5C 大电流放电期间出现正极柱极速温升，实测最高温 43.6℃、同簇温差 ΔT=9.4℃，触发 ALM-BMS-TD-204 一级预警。',
+                action: 'fill_composer'
+              }
+            ]
+      };
+
+      updateSession(sessionId, (prev) => ({
+        ...prev,
+        workflowStage: hasAnySlot ? 'collecting_slots' : 'guiding_input',
+        logParseProgress: 100,
+        logParseSteps: prev.logParseSteps.map((st) =>
+          st.id === 'parse-3'
+            ? { ...st, status: 'done', detail: `特征索引构建完成，日志时段 ${attachment.timeRange} 就绪` }
+            : st
+        ),
+        stageText: hasAnySlot
+          ? '步骤 1 完成，请完善故障信息清单'
+          : '步骤 1 解析完成，请在对话框输入故障现象描述',
+        messages: prev.messages
+          .map((m) =>
+            m.id === parseMsgId
+              ? { ...m, content: `步骤 1 故障日志【${attachment.name}】解析已完成：` }
+              : m
+          )
+          .concat(guideMsg)
+      }));
+
+      setToastMessage('步骤 1 故障日志解析完成，请在对话框输入故障现象描述');
+    }, 2050);
+
+    timersRef.current.push(p1, p2, p3);
   };
 
   // 处理文件选择
@@ -724,26 +1645,100 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
     e.target.value = '';
   };
 
-  // 触发诊断推演流程
+  // 触发 Agent 交互式诊断流程
   const handleTriggerDiagnosis = (sessionId: string) => {
     const target = sessions.find((s) => s.id === sessionId);
     if (!target || target.status === '分析中') return;
 
-    if (!target.uploadedLog && !target.symptomDescription.trim()) {
-      setToastMessage('请先上传离线日志或描述故障现象后再启动诊断');
+    const profile = target.faultProfile;
+
+    // 校验 1：必须先完成步骤 1 日志上传与解析
+    if (!target.uploadedLog || target.workflowStage === 'awaiting_upload' || target.workflowStage === 'parsing_log') {
+      const t = nowTimeStr();
+      const remindLogMsg: ChatMessage = {
+        id: `${sessionId}-a-needlog-${Date.now()}`,
+        role: 'assistant',
+        timestamp: t,
+        kind: 'fault_guide',
+        content:
+          target.workflowStage === 'parsing_log'
+            ? '步骤 1 故障日志仍在解析中，请等待解析完成后再继续步骤 2。'
+            : '请先完成【步骤 1：上传离线故障日志】并等待解析完成，再进入步骤 2 诊断流程。',
+        showUploadDropzone: !target.uploadedLog,
+        showFaultCollector: false
+      };
+      updateSession(sessionId, (prev) => ({
+        ...prev,
+        messages: [...prev.messages, remindLogMsg]
+      }));
       return;
     }
 
-    const inferred = inferDiagnosisOutcome(target.uploadedLog, target.symptomDescription);
+    // 校验 2：必须填写全部必填项（设备类型、故障设备、故障现象描述）
+    const missingReq = getMissingRequiredLabels(profile);
+    if (missingReq.length > 0) {
+      const t = nowTimeStr();
+      const remindMsg: ChatMessage = {
+        id: `${sessionId}-a-remind-${Date.now()}`,
+        role: 'assistant',
+        timestamp: t,
+        kind: 'fault_guide',
+        content: `当前尚缺少必填项：${missingReq.join('、')}。请先在下方清单补全全部必填字段（设备类型、故障设备、故障现象描述）后，再确认开始诊断：`,
+        showFaultCollector: true
+      };
+      updateSession(sessionId, (prev) => ({
+        ...prev,
+        workflowStage: 'collecting_slots',
+        messages: [...prev.messages, remindMsg]
+      }));
+      setToastMessage(`请先填写必填项：${missingReq.join('、')}`);
+      return;
+    }
+
+    const inferred = inferDiagnosisOutcome(target.uploadedLog, profile);
     const t = nowTimeStr();
     const pipelineMsgId = `${sessionId}-pipe-${Date.now()}`;
+    const logName = target.uploadedLog?.name || '现场高频时序录波.bms_log';
+    const frames = target.uploadedLog?.frames || '128,000 帧时序数据';
+
+    const initialSteps: AgentStep[] = [
+      {
+        id: 'step-1',
+        phase: '阶段 1/4 · 离线日志解码与告警锚点对齐',
+        actionLabel: 'parse_offline_logs',
+        status: 'running',
+        detail: `正在读取离线包【${logName}】，检索告警【${profile.alarmId || '异常事件点'}】触发前后 ±30min 波形窗口...`,
+        timestamp: t
+      },
+      {
+        id: 'step-2',
+        phase: '阶段 2/4 · 设备基线核查与指标越限比对',
+        actionLabel: 'query_baseline_profile',
+        status: 'pending',
+        detail: `等待核查【${profile.faultDevice || '目标设备'} (${profile.deviceType || '储能设备'}) · ${profile.componentModel || '标准组件'}】健康工艺基线与配置阈值。`
+      },
+      {
+        id: 'step-3',
+        phase: '阶段 3/4 · 多物理场机理反演与排除验证',
+        actionLabel: 'run_mechanism_solver',
+        status: 'pending',
+        detail: `等待结合设备状态（${profile.deviceState || '运行异常'}）执行电化学/电气/热动力学耦合求解与竞争假设排除。`
+      },
+      {
+        id: 'step-4',
+        phase: '阶段 4/4 · 根因定界与现网离线报告合成',
+        actionLabel: 'synthesize_diagnosis_report',
+        status: 'pending',
+        detail: '等待生成故障传播链泳道图、定界证据链及现场处置恢复方案。'
+      }
+    ];
 
     const pipelineMessage: ChatMessage = {
       id: pipelineMsgId,
       role: 'assistant',
       timestamp: t,
-      kind: 'pipeline',
-      content: '已启动多物理场 AI 诊断引擎，正在执行离线时序解析与根因定界...',
+      kind: 'agent_progress',
+      content: 'Agent 已接管诊断任务，正在按阶段推进分析：',
       pipelineTaskId: sessionId
     };
 
@@ -755,35 +1750,109 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
       scenario: inferred.scenario,
       model: inferred.model,
       status: '分析中',
-      progress: 18,
-      stageText: '阶段 1/4：离线日志毫秒级时钟对齐与信号去噪...',
+      workflowStage: 'diagnosing',
+      progress: 20,
+      stageText: '阶段 1/4 · 离线日志解码与告警锚点对齐中...',
+      agentSteps: initialSteps,
       messages: [...prev.messages, pipelineMessage]
     }));
 
+    // Step 1 完成 -> Step 2 运行
     const t1 = window.setTimeout(() => {
+      const now = nowTimeStr();
       updateSession(sessionId, (prev) => ({
         ...prev,
         progress: 48,
-        stageText: '阶段 2/4：电化学阻抗与电气控制环路机理反演...'
+        stageText: '阶段 2/4 · 设备基线核查与指标越限比对中...',
+        agentSteps: prev.agentSteps.map((st) => {
+          if (st.id === 'step-1') {
+            return {
+              ...st,
+              status: 'done',
+              finding: `已完成 ${frames} 解析，锁定异常突变窗口与关键时序帧。`,
+              timestamp: now
+            };
+          }
+          if (st.id === 'step-2') {
+            return {
+              ...st,
+              status: 'running',
+              detail: `正在比对【${profile.deviceType || '目标设备'} · ${profile.componentModel || '现网版本'}】基线与实测指标（${profile.metricStatus || '异常越限指标'}）...`,
+              timestamp: now
+            };
+          }
+          return st;
+        })
       }));
-    }, 900);
+    }, 850);
 
+    // Step 2 完成 -> Step 3 运行
     const t2 = window.setTimeout(() => {
+      const now = nowTimeStr();
       updateSession(sessionId, (prev) => ({
         ...prev,
-        progress: 82,
-        stageText: '阶段 3/4：多物理场温升/谐波/压降证据链交叉核验...'
+        progress: 76,
+        stageText: '阶段 3/4 · 多物理场机理反演与排除验证中...',
+        agentSteps: prev.agentSteps.map((st) => {
+          if (st.id === 'step-2') {
+            return {
+              ...st,
+              status: 'done',
+              finding: `已识别关键指标偏离安全基线，确认非传感器采样通道误报。`,
+              timestamp: now
+            };
+          }
+          if (st.id === 'step-3') {
+            return {
+              ...st,
+              status: 'running',
+              detail: `正在结合当前设备状态（${profile.deviceState || '告警响应'}）开展机理反演，交叉排除无关竞争故障假设...`,
+              timestamp: now
+            };
+          }
+          return st;
+        })
       }));
-    }, 1800);
+    }, 1750);
 
+    // Step 3 完成 -> Step 4 运行
     const t3 = window.setTimeout(() => {
+      const now = nowTimeStr();
+      updateSession(sessionId, (prev) => ({
+        ...prev,
+        progress: 92,
+        stageText: '阶段 4/4 · 根因定界与现网离线报告合成中...',
+        agentSteps: prev.agentSteps.map((st) => {
+          if (st.id === 'step-3') {
+            return {
+              ...st,
+              status: 'done',
+              finding: `已完成假设排除与定量计算，根因置信度收敛至 ${inferred.confidence}%。`,
+              timestamp: now
+            };
+          }
+          if (st.id === 'step-4') {
+            return {
+              ...st,
+              status: 'running',
+              detail: '正在绘制故障传播链泳道图、提取配置核对表与日志证据链，生成最终现网离线诊断报告...',
+              timestamp: now
+            };
+          }
+          return st;
+        })
+      }));
+    }, 2550);
+
+    // Step 4 完成 -> 直接在对话框内展示完整最终报告
+    const t4 = window.setTimeout(() => {
       const doneTime = nowTimeStr();
       const resultMsg: ChatMessage = {
         id: `${sessionId}-res-${Date.now()}`,
         role: 'assistant',
         timestamp: doneTime,
         kind: 'result',
-        content: `诊断流程执行完成（耗时 1.6 秒，置信度 ${inferred.confidence}%）。已为您生成根因结论与标准化现网离线诊断报告，您可直接展开阅读、导出 HTML/打印或一键派发 pcare 工单。`,
+        content: `诊断分析已完成（耗时 1.6 秒，置信度 ${inferred.confidence}%）。以下为为您生成的完整现网离线诊断报告，可直接阅读、导出 HTML/打印或一键派发消缺工单：`,
         resultTaskId: sessionId,
         quickOptions: [
           { label: '为什么排除其他类似故障？', value: '为什么排除了其他类似故障？', action: 'ask_followup' },
@@ -795,26 +1864,37 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
       updateSession(sessionId, (prev) => ({
         ...prev,
         status: '已完成',
+        workflowStage: 'completed',
         progress: 100,
-        stageText: '根因定界与标准化诊断报告已生成',
+        stageText: '根因定界完成，最终报告已展示在对话区',
         confidence: inferred.confidence,
         riskScore: inferred.riskScore,
         rootCause: inferred.rootCause,
         duration: '1.6 秒',
         hasReport: true,
+        agentSteps: prev.agentSteps.map((st) =>
+          st.id === 'step-4'
+            ? {
+                ...st,
+                status: 'done',
+                finding: '最终现网离线诊断报告已合成并输出至下方对话区。',
+                timestamp: doneTime
+              }
+            : st
+        ),
         messages: prev.messages
           .map((m) =>
             m.id === pipelineMsgId
-              ? { ...m, content: '已完成 4 阶段多物理场机理推演与证据链核验（耗时 1.6 秒）。' }
+              ? { ...m, content: 'Agent 已完成全部 4 阶段深度分析与定界验证（耗时 1.6 秒）：' }
               : m
           )
           .concat(resultMsg)
       }));
 
-      setToastMessage(`诊断任务 ${sessionId} 已完成，报告已输出至对话区`);
-    }, 2800);
+      setToastMessage(`诊断任务 ${sessionId} 已完成，最终报告已直接呈现在对话框内`);
+    }, 3250);
 
-    timersRef.current.push(t1, t2, t3);
+    timersRef.current.push(t1, t2, t3, t4);
   };
 
   // 构建针对已完成报告的追问回答
@@ -832,17 +1912,16 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
     if (q.includes('步骤') || q.includes('处置') || q.includes('注意') || q.includes('工具') || q.includes('处理')) {
       return `建议现场按以下三步闭环处置：\n1. 临时规避：${report.remediation.temporaryWorkaround}\n2. 现场消缺：${report.remediation.recoveryAction}\n3. 闭环验证：${report.remediation.upgradeOrVerify}`;
     }
-    return `结合本任务诊断结果（${report.componentName} · 置信度 ${session.confidence}%）：\n• 核心根因：${report.rootCauseConclusion}\n• 关键异常指标：${report.configTable
+    return `结合本任务诊断报告（${report.componentName} · 置信度 ${session.confidence}%）：\n• 核心根因：${report.rootCauseConclusion}\n• 关键异常指标：${report.configTable
       .filter((r) => r.isAlert)
       .map((r) => `${r.item}=${r.current}（基线 ${r.baseline}）`)
       .join('；')}\n• 推荐处置：${report.remediation.suggestedTicketAction}`;
   };
 
-  // 发送用户对话消息（统一驱动：日志上传引导 -> 故障现象引导输入 -> 确认澄清 -> 触发诊断 -> 报告追问）
+  // 发送用户对话消息：智能解析 6 维故障信息并交互式引导补全缺失要素
   const handleSendMessage = (overrideText?: string) => {
     if (!activeSession) return;
     const rawText = (overrideText !== undefined ? overrideText : composerText).trim();
-
     if (!rawText) return;
 
     const sessionId = activeSession.id;
@@ -860,7 +1939,7 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
       content: rawText
     };
 
-    // 情况 1：任务已完成 -> 基于诊断报告进行智能追问解答
+    // 情况 1：任务已完成 -> 基于报告进行追问解答
     if (activeSession.status === '已完成') {
       const replyContent = buildFollowupReply(activeSession, rawText);
       const replyMsg: ChatMessage = {
@@ -877,106 +1956,88 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
       return;
     }
 
-    // 情况 2：用户尚未上传离线日志
-    const effectiveLog = activeSession.uploadedLog;
-    const combinedSymptom = activeSession.symptomDescription
-      ? `${activeSession.symptomDescription}；${rawText}`
-      : rawText;
+    // 情况 2：正在解析日志时暂不提取，提示稍候
+    if (activeSession.workflowStage === 'parsing_log') {
+      setToastMessage('步骤 1 离线故障日志正在解析中，请稍候...');
+      return;
+    }
 
-    if (!effectiveLog) {
-      const guideUploadMsg: ChatMessage = {
+    // 情况 3：从用户输入的自然语言中自动提取槽位
+    const { nextProfile: updatedProfile, extractedLabels } = extractFaultProfileFromText(
+      rawText,
+      activeSession.faultProfile
+    );
+    const missingReq = getMissingRequiredLabels(updatedProfile);
+    const missingOpt = getMissingOptionalLabels(updatedProfile);
+    const filledCount = countFilledFields(updatedProfile);
+    const inferred = inferDiagnosisOutcome(activeSession.uploadedLog, updatedProfile);
+    const hasLog = Boolean(activeSession.uploadedLog);
+
+    // 若尚未完成步骤 1 日志上传 -> 保持等待上传，同时保留预提取结果
+    if (!hasLog) {
+      const guideMsg: ChatMessage = {
         id: `${sessionId}-a-${Date.now() + 1}`,
         role: 'assistant',
         timestamp: t,
-        kind: 'symptom_guide',
-        content: `已记录您反馈的故障现象：“${rawText}”。接下来请上传对应的现场离线日志文件（.bms_log / .csv / .zip / .dat），或直接点选下方典型故障日志包，系统将自动提取波形特征并完成诊断：`,
+        kind: 'fault_guide',
+        content: `已记录您的描述并预提取 ${filledCount}/${TOTAL_GUIDED_FIELDS} 项信息（${extractedLabels.length > 0 ? extractedLabels.join('、') : '故障现象描述'}）。请先完成【步骤 1：上传离线故障日志】，日志解析完成后将为您展开步骤 2 故障信息清单：`,
         showUploadDropzone: true,
-        showSamplePresets: true
+        showFaultCollector: false
       };
       updateSession(sessionId, (prev) => ({
         ...prev,
-        symptomDescription: combinedSymptom,
-        title: rawText.length > 4 ? rawText.slice(0, 24) : prev.title,
-        stageText: '现象已记录，等待上传离线日志',
-        messages: [...prev.messages, userMsg, guideUploadMsg]
+        faultProfile: updatedProfile,
+        title: updatedProfile.faultSymptom ? inferred.title : prev.title,
+        stationName: inferred.stationName,
+        targetDevice: updatedProfile.faultDevice || inferred.targetDevice,
+        scenario: inferred.scenario,
+        model: inferred.model,
+        stageText: `步骤 1：待上传离线日志（已预提取 ${filledCount} 项信息）`,
+        messages: [...prev.messages, userMsg, guideMsg]
       }));
       return;
     }
 
-    // 情况 3：已有日志，但用户本次输入的现象较简短且尚未经过一次引导补充
-    const isShortAmbiguous = rawText.length < 12 && !activeSession.clarifiedDetail && !rawText.includes('开始') && !rawText.includes('启动');
-    if (isShortAmbiguous) {
-      const clarifyMsg: ChatMessage = {
-        id: `${sessionId}-a-${Date.now() + 1}`,
-        role: 'assistant',
-        timestamp: t,
-        kind: 'symptom_guide',
-        content: `收到您的初步描述“${rawText}”。为了提升根因定位准确度，建议补充故障发生时的运行工况或告警表现（可直接点击下方快捷选项，或直接确认启动诊断）：`,
-        canTriggerDiagnosis: true,
-        quickOptions: [
-          {
-            label: '发生在大电流充放电高峰期（0.5C 及以上）',
-            value: '故障主要发生在 0.5C 大电流高峰放电阶段，伴随局部温度或压差快速攀升',
-            action: 'fill_symptom'
-          },
-          {
-            label: '发生在夜间低负荷/调压或静置期间',
-            value: '故障发生在夜间低负荷调压或静置期间，出现电压跌落或保护跳闸告警',
-            action: 'fill_symptom'
-          },
-          {
-            label: '信息已足够，立即启动诊断',
-            value: 'trigger',
-            action: 'trigger_diagnosis'
-          }
-        ]
-      };
-      updateSession(sessionId, (prev) => ({
-        ...prev,
-        uploadedLog: effectiveLog,
-        symptomDescription: combinedSymptom,
-        clarifiedDetail: true,
-        stageText: '待确认工况细节或启动诊断',
-        messages: [...prev.messages, userMsg, clarifyMsg]
-      }));
-      return;
+    // 步骤 1 已完成 -> 自动提取槽位填充并展示步骤 2 故障信息清单，引导填写全面
+    const slotSummary =
+      extractedLabels.length > 0
+        ? `已从您的描述中自动提取并填充槽位：【${extractedLabels.join('、')}】。\n\n`
+        : '已将补充内容更新至故障现象描述。\n\n';
+
+    let guidePrompt = '';
+    if (missingReq.length > 0) {
+      guidePrompt = `${slotSummary}当前尚缺必填项：${missingReq.join('、')}。请在下方【步骤 2：故障信息清单】中补充必填信息（还可完善选填项：${missingOpt.join('、') || '均已填写'}），填写完整后确认开始诊断：`;
+    } else if (missingOpt.length > 0) {
+      guidePrompt = `${slotSummary}3 项必填信息（设备类型、故障设备、故障现象描述）已齐备！建议继续补充选填项（${missingOpt.join('、')}）以提升根因定界精准度；若无需补充，可直接点击下方「确认故障信息并开始诊断」：`;
+    } else {
+      guidePrompt = `${slotSummary}全部必填及选填故障信息（${TOTAL_GUIDED_FIELDS}/${TOTAL_GUIDED_FIELDS} 项）已填写全面！请核对下方故障信息清单，点击「确认故障信息并开始诊断」立即启动分析。`;
     }
 
-    // 情况 4：日志 + 现象均已明确，先给出确认并自动引导触发 / 若用户说"启动/开始诊断"则直接触发
-    const inferred = inferDiagnosisOutcome(effectiveLog, combinedSymptom);
-    if (rawText.includes('启动诊断') || rawText.includes('开始诊断') || rawText.includes('立即诊断')) {
-      updateSession(sessionId, (prev) => ({
-        ...prev,
-        uploadedLog: effectiveLog,
-        symptomDescription: combinedSymptom,
-        clarifiedDetail: true,
-        messages: [...prev.messages, userMsg]
-      }));
-      window.setTimeout(() => handleTriggerDiagnosis(sessionId), 120);
-      return;
-    }
-
-    const readyMsg: ChatMessage = {
+    const guideMsg: ChatMessage = {
       id: `${sessionId}-a-${Date.now() + 1}`,
       role: 'assistant',
       timestamp: t,
-      kind: 'symptom_guide',
-      content: `已完成故障要素整理：\n• 离线日志：${effectiveLog.name}（${effectiveLog.samplingRate}）\n• 故障现象：${combinedSymptom}\n• 预匹配引擎：${inferred.model}\n\n请确认是否立即启动 AI 诊断流程并生成现网离线诊断报告？`,
-      canTriggerDiagnosis: true
+      kind: 'fault_guide',
+      content: guidePrompt,
+      showUploadDropzone: false,
+      showFaultCollector: true,
+      extractedSlotLabels: extractedLabels
     };
 
     updateSession(sessionId, (prev) => ({
       ...prev,
-      uploadedLog: effectiveLog,
-      title: inferred.title,
+      workflowStage: 'collecting_slots',
+      faultProfile: updatedProfile,
+      title: updatedProfile.faultSymptom ? inferred.title : prev.title,
       stationName: inferred.stationName,
-      targetDevice: inferred.targetDevice,
+      targetDevice: updatedProfile.faultDevice || inferred.targetDevice,
       scenario: inferred.scenario,
       model: inferred.model,
-      symptomDescription: combinedSymptom,
-      clarifiedDetail: true,
-      stageText: '要素齐备，等待触发诊断流程',
-      messages: [...prev.messages, userMsg, readyMsg]
+      stageText:
+        missingReq.length === 0
+          ? `必填项已齐备（共 ${filledCount}/${TOTAL_GUIDED_FIELDS} 项），可确认开始诊断`
+          : `待补全必填项：${missingReq.join('、')}`,
+      messages: [...prev.messages, userMsg, guideMsg]
     }));
   };
 
@@ -987,9 +2048,12 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
       handleTriggerDiagnosis(activeSession.id);
       return;
     }
-    if (opt.action === 'fill_symptom' || opt.action === 'ask_followup') {
-      handleSendMessage(opt.value);
+    if (opt.action === 'fill_composer') {
+      setComposerText(opt.value);
+      setToastMessage('已填入参考故障描述至输入框，可直接发送或修改补充');
+      return;
     }
+    handleSendMessage(opt.value);
   };
 
   // 派发工单
@@ -1008,6 +2072,11 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
   };
 
   const activeTaskObj = activeSession ? sessionToTask(activeSession) : null;
+  const activeFilledCount = activeSession ? countFilledFields(activeSession.faultProfile) : 0;
+  const activeReqFilledCount = activeSession ? countFilledRequired(activeSession.faultProfile) : 0;
+  const activeOptFilledCount = activeSession ? countFilledOptional(activeSession.faultProfile) : 0;
+  const activeMissingReq = activeSession ? getMissingRequiredLabels(activeSession.faultProfile) : [];
+  const activeMissingOpt = activeSession ? getMissingOptionalLabels(activeSession.faultProfile) : [];
 
   return (
     <div className="space-y-3.5 max-w-[1920px] mx-auto animate-in fade-in duration-200">
@@ -1071,13 +2140,13 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
         </div>
       )}
 
-      {/* 主双栏对话工作区：左侧历史任务查询 + 右侧对话式诊断流 */}
-      <div className="bg-white rounded-lg border border-[#e4e4e7] overflow-hidden flex flex-col lg:flex-row h-[calc(100vh-165px)] min-h-[620px] relative">
+      {/* 主双栏对话工作区：左侧历史任务查询 + 右侧 Agent 对话式诊断流 */}
+      <div className="bg-white rounded-lg border border-[#e4e4e7] overflow-hidden flex flex-col lg:flex-row h-[calc(100vh-165px)] min-h-[640px] relative">
         {/* 左侧栏：诊断任务对话列表与历史任务查询 */}
         <aside
           className={`${
             showMobileSidebar ? 'flex absolute inset-y-0 left-0 z-30 w-[300px] shadow-xl' : 'hidden'
-          } lg:static lg:flex lg:w-[310px] xl:w-[330px] shrink-0 border-r border-[#e4e4e7] bg-[#fafafa] flex-col h-full`}
+          } lg:static lg:flex lg:w-[300px] xl:w-[320px] shrink-0 border-r border-[#e4e4e7] bg-[#fafafa] flex-col h-full`}
         >
           {/* 历史查询头部 */}
           <div className="p-3.5 border-b border-[#e4e4e7] bg-white space-y-2.5 shrink-0">
@@ -1086,14 +2155,13 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
               <span className="text-xs text-[#52525b] font-mono tabular-nums">共 {sessions.length} 项</span>
             </div>
 
-            {/* 搜索输入 */}
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-[#71717a] absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchKeyword}
                 onChange={(e) => setSearchKeyword(e.target.value)}
-                placeholder="搜索编号、电站、设备或根因..."
+                placeholder="搜索编号、告警ID、设备或根因..."
                 className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#fafafa] border border-[#e4e4e7] rounded-md text-[#18181b] placeholder:text-[#a1a1aa] focus:bg-white focus:border-[#334155] focus:outline-none"
               />
               {searchKeyword && (
@@ -1108,7 +2176,6 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
               )}
             </div>
 
-            {/* 状态筛选分段控件 */}
             <div className="grid grid-cols-3 gap-1 p-1 bg-[#f1f3f5] rounded-md text-xs">
               <button
                 type="button"
@@ -1199,7 +2266,7 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                     </div>
 
                     <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[#71717a] truncate">
-                      <span className="truncate">{s.stationName}</span>
+                      <span className="truncate">{s.faultProfile.alarmId || s.stationName}</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono tabular-nums shrink-0">
                         {s.status === '已完成' ? `置信度 ${s.confidence}%` : s.createdAt.slice(5, 16)}
@@ -1250,12 +2317,18 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                   <span className="font-mono font-bold text-[#18181b] tabular-nums">{activeSession.id}</span>
                   <span aria-hidden="true">·</span>
                   <span className="truncate">{activeSession.stationName}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="truncate">{activeSession.targetDevice}</span>
+                  {activeSession.faultProfile.alarmId && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono text-[#b91c1c] font-semibold">
+                        {activeSession.faultProfile.alarmId}
+                      </span>
+                    </>
+                  )}
                   {activeSession.uploadedLog && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="font-mono text-[#334155] truncate max-w-[260px]" title={activeSession.uploadedLog.name}>
+                      <span className="font-mono text-[#334155] truncate max-w-[240px]" title={activeSession.uploadedLog.name}>
                         日志: {activeSession.uploadedLog.name}
                       </span>
                     </>
@@ -1272,8 +2345,8 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                       onClick={() => setActiveReportTask(activeTaskObj)}
                       className="px-3 py-1.5 rounded-md border border-[#e4e4e7] bg-white hover:bg-[#f1f3f5] text-[#18181b] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
                     >
-                      <FileText className="w-3.5 h-3.5 text-[#334155]" />
-                      <span>查看完整诊断报告</span>
+                      <Maximize2 className="w-3.5 h-3.5 text-[#334155]" />
+                      <span>全屏查看报告</span>
                     </button>
 
                     <button
@@ -1286,26 +2359,23 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                     </button>
                   </>
                 )}
-
-                {!activeSession.hasReport && activeSession.status !== '分析中' && (
-                  <button
-                    type="button"
-                    onClick={() => handleTriggerDiagnosis(activeSession.id)}
-                    disabled={!activeSession.uploadedLog && !activeSession.symptomDescription.trim()}
-                    className="px-3.5 py-1.5 rounded-md bg-[#334155] hover:bg-[#1e293b] disabled:bg-[#cbd5e1] disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>触发诊断流程</span>
-                  </button>
-                )}
               </div>
             </div>
 
             {/* 对话消息流 */}
             <div ref={chatScrollRef} className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-5 bg-[#f8fafc]">
-              {activeSession.messages.map((msg) => {
+              {activeSession.messages.map((msg, msgIdx) => {
                 const isUser = msg.role === 'user';
-                const isInlineReportOpen = Boolean(expandedInlineReports[msg.id]);
+                const isLatestFaultCollector =
+                  activeSession.workflowStage === 'collecting_slots' &&
+                  Boolean(activeSession.uploadedLog) &&
+                  msg.showFaultCollector &&
+                  activeSession.status === '待输入' &&
+                  msgIdx ===
+                    activeSession.messages.reduce(
+                      (lastIdx, m, i) => (m.showFaultCollector ? i : lastIdx),
+                      -1
+                    );
 
                 return (
                   <div
@@ -1318,11 +2388,19 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                       </div>
                     )}
 
-                    <div className={`max-w-[92%] lg:max-w-[82%] space-y-2.5 ${isUser ? 'items-end flex flex-col' : ''}`}>
+                    <div
+                      className={`${
+                        msg.kind === 'result' ? 'w-full max-w-[96%]' : 'max-w-[92%] lg:max-w-[85%]'
+                      } space-y-3 ${isUser ? 'items-end flex flex-col' : ''}`}
+                    >
                       {/* 消息元信息 */}
-                      <div className={`text-[11px] text-[#71717a] flex items-center gap-1.5 font-mono tabular-nums ${isUser ? 'justify-end' : ''}`}>
+                      <div
+                        className={`text-[11px] text-[#71717a] flex items-center gap-1.5 font-mono tabular-nums ${
+                          isUser ? 'justify-end' : ''
+                        }`}
+                      >
                         <span className="font-sans font-medium text-[#52525b]">
-                          {isUser ? '运维工程师' : 'AI 机理诊断助手'}
+                          {isUser ? '运维工程师' : 'AI 诊断 Agent'}
                         </span>
                         <span aria-hidden="true">·</span>
                         <span>{msg.timestamp}</span>
@@ -1338,7 +2416,6 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                       >
                         {msg.content}
 
-                        {/* 用户附带的离线日志文件卡片 */}
                         {msg.attachment && (
                           <div
                             className={`mt-2.5 p-2.5 rounded-md border flex items-center justify-between gap-3 ${
@@ -1351,7 +2428,11 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                               <FileCode className="w-4 h-4 shrink-0" />
                               <div className="min-w-0">
                                 <div className="font-mono text-xs font-semibold truncate">{msg.attachment.name}</div>
-                                <div className={`text-[11px] font-mono tabular-nums flex items-center gap-2 mt-0.5 ${isUser ? 'text-white/80' : 'text-[#52525b]'}`}>
+                                <div
+                                  className={`text-[11px] font-mono tabular-nums flex items-center gap-2 mt-0.5 flex-wrap ${
+                                    isUser ? 'text-white/80' : 'text-[#52525b]'
+                                  }`}
+                                >
                                   <span>{msg.attachment.size}</span>
                                   <span aria-hidden="true">·</span>
                                   <span>{msg.attachment.samplingRate}</span>
@@ -1364,201 +2445,381 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                         )}
                       </div>
 
-                      {/* 对话内离线日志上传拖拽框（引导上传） */}
-                      {msg.showUploadDropzone && (
+                      {/* 对话内离线日志上传拖拽框（仅在待上传日志阶段显示） */}
+                      {msg.showUploadDropzone &&
+                        activeSession.workflowStage === 'awaiting_upload' &&
+                        !activeSession.uploadedLog && (
+                          <div className="w-full bg-white border border-[#e4e4e7] rounded-lg p-4 space-y-3">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-bold text-[#18181b]">步骤 1：上传离线故障日志</span>
+                              <span className="text-[11px] text-[#71717a]">支持 .bms_log / .csv / .zip / .dat / .log</span>
+                            </div>
+
+                            <label className="block border border-dashed border-[#cbd5e1] hover:border-[#334155] bg-[#fafafa] hover:bg-[#f1f5f9] rounded-md p-4 text-center cursor-pointer transition-colors">
+                              <input
+                                type="file"
+                                className="hidden"
+                                accept=".log,.csv,.json,.zip,.bms_log,.can,.dat,.txt"
+                                onChange={handleFileInputChange}
+                              />
+                              <div className="flex flex-col items-center gap-1.5">
+                                <UploadCloud className="w-5 h-5 text-[#334155]" />
+                                <span className="text-xs font-semibold text-[#18181b]">
+                                  点击选择本地离线日志，或直接拖拽文件至此窗口
+                                </span>
+                                <span className="text-[11px] text-[#71717a]">
+                                  上传后将自动执行日志解码与特征索引，完成后进入步骤 2
+                                </span>
+                              </div>
+                            </label>
+                          </div>
+                        )}
+
+                      {/* 步骤 1：故障日志解析进度卡片 */}
+                      {msg.kind === 'log_parse_progress' && msg.pipelineTaskId === activeSession.id && (
                         <div className="w-full bg-white border border-[#e4e4e7] rounded-lg p-4 space-y-3">
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="font-bold text-[#18181b]">步骤 1：上传离线故障日志</span>
-                            <span className="text-[11px] text-[#71717a]">支持 .bms_log / .csv / .zip / .dat / .log</span>
+                          <div className="flex items-center justify-between gap-2 text-xs pb-2 border-b border-[#e4e4e7]">
+                            <span className="font-bold text-[#18181b] flex items-center gap-1.5">
+                              {activeSession.workflowStage === 'parsing_log' ? (
+                                <RefreshCw className="w-3.5 h-3.5 text-[#1d4ed8] animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-[#16a34a]" />
+                              )}
+                              <span>步骤 1 · 离线故障日志解析进度</span>
+                            </span>
+                            <span className="font-mono text-xs font-bold tabular-nums text-[#334155]">
+                              {activeSession.logParseProgress}%
+                            </span>
                           </div>
 
-                          <label className="block border border-dashed border-[#cbd5e1] hover:border-[#334155] bg-[#fafafa] hover:bg-[#f1f5f9] rounded-md p-4 text-center cursor-pointer transition-colors">
-                            <input
-                              type="file"
-                              className="hidden"
-                              accept=".log,.csv,.json,.zip,.bms_log,.can,.dat,.txt"
-                              onChange={handleFileInputChange}
+                          <div className="w-full bg-[#f1f5f9] h-1.5 rounded-full overflow-hidden">
+                            <div
+                              className="bg-[#334155] h-full transition-all duration-500 rounded-full"
+                              style={{ width: `${activeSession.logParseProgress}%` }}
                             />
-                            <div className="flex flex-col items-center gap-1.5">
-                              <UploadCloud className="w-5 h-5 text-[#334155]" />
-                              <span className="text-xs font-semibold text-[#18181b]">
-                                点击选择本地离线日志，或直接拖拽文件至对话窗口
-                              </span>
-                              <span className="text-[11px] text-[#71717a]">
-                                系统将自动完成时钟对齐、信号降噪与特征提取
-                              </span>
-                            </div>
-                          </label>
+                          </div>
 
-                          {msg.showSamplePresets && (
-                            <div className="space-y-1.5 pt-1">
-                              <span className="text-[11px] font-semibold text-[#52525b] block">
-                                或一键载入现场典型离线日志样例：
-                              </span>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                {SAMPLE_LOG_PRESETS.map((sample, idx) => (
-                                  <button
-                                    key={idx}
-                                    type="button"
-                                    onClick={() => handleAttachLogToSession(activeSession.id, sample)}
-                                    className="p-2.5 rounded-md border border-[#e4e4e7] bg-white hover:bg-[#f8fafc] hover:border-[#334155] text-left transition-colors cursor-pointer"
-                                  >
-                                    <div className="flex items-center justify-between gap-2 text-[11px] text-[#71717a] font-mono tabular-nums">
-                                      <span className="font-sans font-semibold text-[#334155] truncate">
-                                        {sample.stationHint}
-                                      </span>
-                                      <span className="shrink-0">{sample.size}</span>
+                          <div className="space-y-2">
+                            {activeSession.logParseSteps.map((pStep) => {
+                              const isRunning = pStep.status === 'running';
+                              const isDone = pStep.status === 'done';
+                              return (
+                                <div
+                                  key={pStep.id}
+                                  className={`px-3 py-2 rounded-md border text-xs transition-colors ${
+                                    isRunning
+                                      ? 'border-[#93c5fd] bg-[#eff6ff]/60'
+                                      : isDone
+                                      ? 'border-[#e4e4e7] bg-[#fafafa]'
+                                      : 'border-[#f1f5f9] bg-white opacity-60'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <div className="flex items-center gap-2 font-semibold text-[#18181b]">
+                                      {isRunning ? (
+                                        <RefreshCw className="w-3.5 h-3.5 text-[#1d4ed8] animate-spin shrink-0" />
+                                      ) : isDone ? (
+                                        <Check className="w-3.5 h-3.5 text-[#16a34a] shrink-0" />
+                                      ) : (
+                                        <Clock className="w-3.5 h-3.5 text-[#71717a] shrink-0" />
+                                      )}
+                                      <span>{pStep.label}</span>
                                     </div>
-                                    <div className="text-xs font-semibold text-[#18181b] truncate mt-0.5">
-                                      {sample.scenarioHint}
-                                    </div>
-                                    <div className="text-[11px] text-[#71717a] font-mono truncate mt-0.5">
-                                      {sample.name}
-                                    </div>
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
+                                    <span
+                                      className={`text-[11px] font-semibold ${
+                                        isRunning
+                                          ? 'text-[#1d4ed8]'
+                                          : isDone
+                                          ? 'text-[#16a34a]'
+                                          : 'text-[#71717a]'
+                                      }`}
+                                    >
+                                      {isRunning ? '解析中' : isDone ? '已完成' : '等待中'}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-[#52525b] mt-1">{pStep.detail}</p>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
                       )}
 
-                      {/* 诊断流水线执行卡片 */}
-                      {msg.kind === 'pipeline' && msg.pipelineTaskId === activeSession.id && (
+                      {/* 步骤 2：交互式故障信息清单（完成日志解析且对话提取槽位后展示） */}
+                      {isLatestFaultCollector && (
+                        <div className="w-full bg-white border border-[#e4e4e7] rounded-lg p-4 space-y-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#e4e4e7]">
+                            <div>
+                              <span className="text-xs font-bold text-[#18181b]">
+                                步骤 2：故障信息清单（自动槽位提取与确认）
+                              </span>
+                              <p className="text-[11px] text-[#71717a] mt-0.5">
+                                设备类型、故障设备、故障现象描述为必填；其余 5 项为选填，填写越全面定界越准确
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2 text-xs font-mono tabular-nums">
+                              <span
+                                className={`font-semibold ${
+                                  activeMissingReq.length === 0 ? 'text-[#16a34a]' : 'text-[#b91c1c]'
+                                }`}
+                              >
+                                必填 {activeReqFilledCount}/{REQUIRED_FIELD_KEYS.length}
+                              </span>
+                              <span aria-hidden="true" className="text-[#d4d4d8]">|</span>
+                              <span className="text-[#52525b] font-semibold">
+                                选填 {activeOptFilledCount}/{OPTIONAL_FIELD_KEYS.length}
+                              </span>
+                            </div>
+                          </div>
+
+                          {msg.extractedSlotLabels && msg.extractedSlotLabels.length > 0 && (
+                            <div className="px-3 py-2 rounded-md bg-[#f8fafc] border border-[#e4e4e7] text-[11px] text-[#334155]">
+                              <span className="font-semibold">本轮对话自动提取并填充：</span>
+                              <span>{msg.extractedSlotLabels.join('、')}</span>
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                            {(Object.keys(GUIDED_FIELD_OPTIONS) as Array<keyof FaultProfile>).map((fieldKey) => {
+                              const meta = GUIDED_FIELD_OPTIONS[fieldKey];
+                              const currentVal = activeSession.faultProfile[fieldKey];
+                              const isLong = fieldKey === 'faultSymptom' || fieldKey === 'metricStatus';
+                              const isFilled = currentVal.trim().length > 0;
+                              return (
+                                <div
+                                  key={fieldKey}
+                                  className={`${isLong ? 'md:col-span-2' : ''} space-y-1.5`}
+                                >
+                                  <div className="flex items-center justify-between text-xs">
+                                    <label className="font-semibold text-[#18181b] flex items-center gap-1.5">
+                                      <span>{meta.label}</span>
+                                      {meta.required ? (
+                                        <span className="text-[11px] font-semibold text-[#b91c1c]">* 必填</span>
+                                      ) : (
+                                        <span className="text-[11px] font-normal text-[#71717a]">选填</span>
+                                      )}
+                                    </label>
+                                    <span
+                                      className={`text-[11px] font-medium ${
+                                        isFilled
+                                          ? 'text-[#16a34a]'
+                                          : meta.required
+                                          ? 'text-[#b91c1c]'
+                                          : 'text-[#71717a]'
+                                      }`}
+                                    >
+                                      {isFilled ? '已填写' : meta.required ? '待填写' : '未填写'}
+                                    </span>
+                                  </div>
+
+                                  {fieldKey === 'faultSymptom' ? (
+                                    <textarea
+                                      rows={2}
+                                      value={currentVal}
+                                      onChange={(e) =>
+                                        handleUpdateFaultField(activeSession.id, fieldKey, e.target.value)
+                                      }
+                                      placeholder={meta.placeholder}
+                                      className={`w-full px-3 py-1.5 text-xs bg-[#fafafa] border rounded-md text-[#18181b] placeholder:text-[#a1a1aa] focus:bg-white focus:border-[#334155] focus:outline-none resize-none ${
+                                        meta.required && !isFilled ? 'border-[#fca5a5]' : 'border-[#e4e4e7]'
+                                      }`}
+                                    />
+                                  ) : (
+                                    <input
+                                      type="text"
+                                      value={currentVal}
+                                      onChange={(e) =>
+                                        handleUpdateFaultField(activeSession.id, fieldKey, e.target.value)
+                                      }
+                                      placeholder={meta.placeholder}
+                                      className={`w-full px-3 py-1.5 text-xs bg-[#fafafa] border rounded-md text-[#18181b] placeholder:text-[#a1a1aa] focus:bg-white focus:border-[#334155] focus:outline-none ${
+                                        meta.required && !isFilled ? 'border-[#fca5a5]' : 'border-[#e4e4e7]'
+                                      }`}
+                                    />
+                                  )}
+
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {meta.options.map((optVal, i) => {
+                                      const isSelected = currentVal === optVal;
+                                      return (
+                                        <button
+                                          key={i}
+                                          type="button"
+                                          onClick={() =>
+                                            handleUpdateFaultField(activeSession.id, fieldKey, optVal)
+                                          }
+                                          className={`px-2 py-1 rounded text-[11px] border transition-colors cursor-pointer text-left ${
+                                            isSelected
+                                              ? 'bg-[#334155] text-white border-[#334155] font-semibold'
+                                              : 'bg-white text-[#52525b] border-[#e4e4e7] hover:border-[#334155] hover:text-[#18181b]'
+                                          }`}
+                                        >
+                                          {optVal}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          <div className="pt-2.5 border-t border-[#e4e4e7] flex flex-wrap items-center justify-between gap-2">
+                            <span
+                              className={`text-[11px] font-medium ${
+                                activeMissingReq.length > 0
+                                  ? 'text-[#b91c1c]'
+                                  : activeMissingOpt.length === 0
+                                  ? 'text-[#16a34a]'
+                                  : 'text-[#52525b]'
+                              }`}
+                            >
+                              {activeMissingReq.length > 0
+                                ? `尚缺必填项：${activeMissingReq.join('、')}`
+                                : activeMissingOpt.length > 0
+                                ? `必填项已齐备（还可补充选填项：${activeMissingOpt.join('、')}）`
+                                : '全部 8 项信息已完整填写，确认无误后即可开始诊断'}
+                            </span>
+
+                            <button
+                              type="button"
+                              onClick={() => handleTriggerDiagnosis(activeSession.id)}
+                              disabled={activeMissingReq.length > 0}
+                              className="px-4 py-1.5 rounded-md bg-[#334155] hover:bg-[#1e293b] disabled:bg-[#cbd5e1] disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
+                            >
+                              <Play className="w-3.5 h-3.5 fill-current" />
+                              <span>确认故障信息并开始诊断</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Agent 阶段式交互诊断进度面板 */}
+                      {msg.kind === 'agent_progress' && msg.pipelineTaskId === activeSession.id && (
                         <div className="w-full bg-white border border-[#e4e4e7] rounded-lg p-4 space-y-3">
-                          <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center justify-between gap-2 text-xs pb-2 border-b border-[#e4e4e7]">
                             <span className="font-bold text-[#18181b] flex items-center gap-1.5">
                               {activeSession.status === '分析中' ? (
                                 <RefreshCw className="w-3.5 h-3.5 text-[#1d4ed8] animate-spin" />
                               ) : (
                                 <CheckCircle2 className="w-3.5 h-3.5 text-[#16a34a]" />
                               )}
-                              <span>多物理场机理诊断流水线</span>
+                              <span>Agent 推理与分析进度</span>
                             </span>
-                            <span className="font-mono font-bold tabular-nums text-[#334155]">
+                            <span className="font-mono text-xs font-bold tabular-nums text-[#334155]">
                               {activeSession.progress}%
                             </span>
                           </div>
 
-                          <div className="w-full bg-[#f1f5f9] h-2 rounded-full overflow-hidden">
+                          <div className="w-full bg-[#f1f5f9] h-1.5 rounded-full overflow-hidden">
                             <div
                               className="bg-[#334155] h-full transition-all duration-500 rounded-full"
                               style={{ width: `${activeSession.progress}%` }}
                             />
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                            {[
-                              { label: '1. 离线时序对齐与去噪', done: activeSession.progress >= 25 },
-                              { label: '2. 电化学与控制环路反演', done: activeSession.progress >= 50 },
-                              { label: '3. 多物理场证据链核验', done: activeSession.progress >= 82 },
-                              { label: '4. 根因定界与报告生成', done: activeSession.progress >= 100 }
-                            ].map((st, idx) => (
-                              <div
-                                key={idx}
-                                className={`px-2.5 py-1.5 rounded border flex items-center justify-between ${
-                                  st.done
-                                    ? 'border-[#bbf7d0] bg-[#f0fdf4] text-[#166534]'
-                                    : 'border-[#e4e4e7] bg-[#fafafa] text-[#71717a]'
-                                }`}
-                              >
-                                <span>{st.label}</span>
-                                {st.done ? <Check className="w-3.5 h-3.5" /> : <Clock className="w-3 h-3" />}
-                              </div>
-                            ))}
+                          <div className="space-y-2.5">
+                            {activeSession.agentSteps.map((step) => {
+                              const isRunning = step.status === 'running';
+                              const isDone = step.status === 'done';
+                              return (
+                                <div
+                                  key={step.id}
+                                  className={`p-3 rounded-md border text-xs transition-colors ${
+                                    isRunning
+                                      ? 'border-[#93c5fd] bg-[#eff6ff]/60'
+                                      : isDone
+                                      ? 'border-[#e4e4e7] bg-[#fafafa]'
+                                      : 'border-[#f1f5f9] bg-white opacity-60'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <div className="flex items-center gap-2 font-semibold text-[#18181b]">
+                                      {isRunning ? (
+                                        <RefreshCw className="w-3.5 h-3.5 text-[#1d4ed8] animate-spin shrink-0" />
+                                      ) : isDone ? (
+                                        <Check className="w-3.5 h-3.5 text-[#16a34a] shrink-0" />
+                                      ) : (
+                                        <Clock className="w-3.5 h-3.5 text-[#71717a] shrink-0" />
+                                      )}
+                                      <span>{step.phase}</span>
+                                    </div>
+
+                                    <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-[#71717a]">
+                                      <span>{step.actionLabel}</span>
+                                      {step.timestamp && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span>{step.timestamp}</span>
+                                        </>
+                                      )}
+                                      <span aria-hidden="true">·</span>
+                                      <span
+                                        className={`font-sans font-semibold ${
+                                          isRunning
+                                            ? 'text-[#1d4ed8]'
+                                            : isDone
+                                            ? 'text-[#16a34a]'
+                                            : 'text-[#71717a]'
+                                        }`}
+                                      >
+                                        {isRunning ? '执行中' : isDone ? '已完成' : '队列中'}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <p className="text-xs text-[#52525b] mt-1.5 leading-relaxed">{step.detail}</p>
+
+                                  {isDone && step.finding && (
+                                    <div className="mt-1.5 text-xs text-[#166534] font-medium">
+                                      输出结论：{step.finding}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       )}
 
-                      {/* 诊断结论与标准报告卡片 */}
+                      {/* 最终报告直接展示在对话框内 + 独立的相似案例推荐（相似度 >80%） */}
                       {msg.kind === 'result' && activeSession.hasReport && activeTaskObj && (() => {
                         const report = buildDiagnosisReportContent(activeTaskObj);
+                        const similarCases = buildSimilarCases(activeTaskObj);
                         return (
-                          <div className="w-full bg-white border border-[#e4e4e7] rounded-lg overflow-hidden">
-                            <div className="px-4 py-3 border-b border-[#e4e4e7] bg-[#fafafa] flex flex-wrap items-center justify-between gap-2">
-                              <div className="text-xs font-bold text-[#18181b]">
-                                诊断结果摘要 · {report.componentName}
-                              </div>
-                              <div className="text-xs text-[#52525b] font-mono tabular-nums flex items-center gap-2">
-                                <span className="text-[#16a34a] font-sans font-bold">
-                                  置信度 {activeSession.confidence}%
-                                </span>
-                                <span aria-hidden="true">·</span>
-                                <span>风险评分 {activeSession.riskScore}</span>
-                              </div>
-                            </div>
+                          <div className="w-full space-y-3.5">
+                            <div className="w-full bg-white border border-[#e4e4e7] rounded-lg overflow-hidden">
+                              <div className="px-4 py-3 border-b border-[#e4e4e7] bg-[#fafafa] flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 text-xs font-bold text-[#18181b]">
+                                  <span>最终诊断报告（对话内完整呈现）</span>
+                                  <span aria-hidden="true" className="text-[#d4d4d8]">·</span>
+                                  <span className="text-[#16a34a] font-mono tabular-nums">
+                                    置信度 {activeSession.confidence}%
+                                  </span>
+                                </div>
 
-                            <div className="p-4 space-y-3 text-xs">
-                              <div>
-                                <div className="text-[11px] font-semibold text-[#71717a]">技术根因分类</div>
-                                <div className="font-mono text-xs font-semibold text-[#18181b] mt-0.5">
-                                  {report.rootCauseCategory}
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveReportTask(activeTaskObj)}
+                                    className="px-2.5 py-1 rounded border border-[#e4e4e7] bg-white hover:bg-[#f1f3f5] text-[#18181b] text-xs font-medium cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                                  >
+                                    <Maximize2 className="w-3 h-3" />
+                                    <span>全屏阅读</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDispatchTicketFromSession(activeSession)}
+                                    className="px-3 py-1 rounded bg-[#334155] hover:bg-[#1e293b] text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                    <span>一键派发 pcare 工单</span>
+                                  </button>
                                 </div>
                               </div>
 
-                              <div>
-                                <div className="text-[11px] font-semibold text-[#71717a]">核心根因定界结论</div>
-                                <p className="text-xs text-[#18181b] leading-relaxed mt-0.5">
-                                  {report.rootCauseConclusion}
-                                </p>
-                              </div>
-
-                              <div className="p-3 rounded-md bg-[#fafafa] border border-[#e4e4e7] space-y-1">
-                                <div className="text-[11px] font-bold text-[#334155] flex items-center gap-1.5">
-                                  <Wrench className="w-3.5 h-3.5" />
-                                  <span>现场处置与恢复建议</span>
-                                </div>
-                                <p className="text-xs text-[#27272a] leading-relaxed">
-                                  {report.remediation.recoveryAction}
-                                </p>
-                              </div>
-
-                              <div className="pt-1 flex flex-wrap items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveReportTask(activeTaskObj)}
-                                  className="px-3.5 py-1.5 rounded-md bg-[#334155] hover:bg-[#1e293b] text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
-                                >
-                                  <FileText className="w-3.5 h-3.5" />
-                                  <span>查看标准离线诊断报告</span>
-                                </button>
-
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setExpandedInlineReports((prev) => ({
-                                      ...prev,
-                                      [msg.id]: !prev[msg.id]
-                                    }))
-                                  }
-                                  className="px-3 py-1.5 rounded-md border border-[#e4e4e7] bg-white hover:bg-[#f1f3f5] text-[#18181b] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
-                                >
-                                  {isInlineReportOpen ? (
-                                    <>
-                                      <ChevronUp className="w-3.5 h-3.5" />
-                                      <span>收起内嵌报告</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <ChevronDown className="w-3.5 h-3.5" />
-                                      <span>在对话内展开完整报告</span>
-                                    </>
-                                  )}
-                                </button>
-
-                                <button
-                                  type="button"
-                                  onClick={() => handleDispatchTicketFromSession(activeSession)}
-                                  className="px-3 py-1.5 rounded-md border border-[#e4e4e7] bg-white hover:bg-[#f1f3f5] text-[#334155] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
-                                >
-                                  <ExternalLink className="w-3.5 h-3.5" />
-                                  <span>一键派发 pcare 工单</span>
-                                </button>
-                              </div>
-                            </div>
-
-                            {isInlineReportOpen && (
-                              <div className="border-t border-[#e4e4e7] p-3 bg-[#f6f7f9]">
+                              <div className="p-3 bg-[#f6f7f9]">
                                 <StructuredDiagnosisReportView
                                   taskInput={activeTaskObj}
                                   report={report}
@@ -1567,43 +2828,101 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                                   onNotify={(note) => setToastMessage(note)}
                                 />
                               </div>
+                            </div>
+
+                            {/* 独立相似案例推荐模块（仅展示相似度 >80% 的历史现网案例） */}
+                            {similarCases.length > 0 && (
+                              <div className="w-full bg-white border border-[#e4e4e7] rounded-lg overflow-hidden">
+                                <div className="px-4 py-3 border-b border-[#e4e4e7] bg-[#fafafa] flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 text-xs">
+                                    <History className="w-4 h-4 text-[#334155]" />
+                                    <span className="font-bold text-[#18181b]">相似案例推荐（相似度 &gt;80%）</span>
+                                  </div>
+                                  <span className="text-xs font-mono tabular-nums text-[#52525b]">
+                                    共匹配 {similarCases.length} 个高相似现网闭环案例
+                                  </span>
+                                </div>
+
+                                <div className="divide-y divide-[#e4e4e7]">
+                                  {similarCases.map((item) => (
+                                    <div
+                                      key={item.id}
+                                      className="p-4 hover:bg-[#fafafa] transition-colors flex flex-col md:flex-row md:items-center justify-between gap-3"
+                                    >
+                                      <div className="space-y-1.5 min-w-0 flex-1">
+                                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                                          <span className="font-mono font-bold text-[#334155] tabular-nums">
+                                            {item.id}
+                                          </span>
+                                          <span aria-hidden="true" className="text-[#d4d4d8]">·</span>
+                                          <span className="font-mono font-bold text-[#16a34a] tabular-nums">
+                                            相似度 {item.similarity.toFixed(1)}%
+                                          </span>
+                                          <span aria-hidden="true" className="text-[#d4d4d8]">·</span>
+                                          <span className="text-[#52525b] truncate">{item.stationName}</span>
+                                          <span aria-hidden="true" className="text-[#d4d4d8]">·</span>
+                                          <span className="font-mono text-[11px] text-[#71717a] tabular-nums">
+                                            {item.occurredAt}
+                                          </span>
+                                        </div>
+
+                                        <div className="text-xs font-bold text-[#18181b] leading-snug">
+                                          {item.title}
+                                        </div>
+
+                                        <div className="text-[11px] text-[#52525b]">
+                                          <span className="font-semibold text-[#334155]">匹配特征：</span>
+                                          <span>{item.matchedFeatures.join(' ｜ ')}</span>
+                                        </div>
+
+                                        <div className="text-[11px] text-[#52525b] leading-relaxed">
+                                          <span className="font-semibold text-[#18181b]">根因与闭环效果：</span>
+                                          <span>{item.rootCauseSummary} {item.resolutionEffect}</span>
+                                        </div>
+                                      </div>
+
+                                      <div className="shrink-0 flex items-center">
+                                        <button
+                                          type="button"
+                                          onClick={() => setActiveSimilarCase(item)}
+                                          className="px-3 py-1.5 rounded-md border border-[#e4e4e7] bg-white hover:bg-[#f1f5f9] hover:border-[#334155] text-[#18181b] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                                        >
+                                          <FileCode className="w-3.5 h-3.5 text-[#334155]" />
+                                          <span>查看案例报告</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
                             )}
                           </div>
                         );
                       })()}
 
-                      {/* 引导确认触发诊断按钮 */}
-                      {msg.canTriggerDiagnosis && activeSession.status === '待输入' && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleTriggerDiagnosis(activeSession.id)}
-                            className="px-4 py-2 rounded-md bg-[#334155] hover:bg-[#1e293b] text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
-                          >
-                            <Play className="w-3.5 h-3.5 fill-current" />
-                            <span>立即启动 AI 诊断流程</span>
-                          </button>
-                          <span className="text-[11px] text-[#71717a]">
-                            也可继续在下方输入补充现场现象后再触发
-                          </span>
-                        </div>
-                      )}
-
-                      {/* 快捷交互选项 */}
-                      {msg.quickOptions && msg.quickOptions.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {msg.quickOptions.map((opt, idx) => (
-                            <button
-                              key={idx}
-                              type="button"
-                              onClick={() => handleQuickOptionClick(opt)}
-                              className="px-2.5 py-1.5 rounded-md border border-[#e4e4e7] bg-white hover:bg-[#f1f5f9] hover:border-[#334155] text-xs text-[#334155] font-medium cursor-pointer transition-colors text-left"
-                            >
-                              {opt.label}
-                            </button>
-                          ))}
-                        </div>
-                      )}
+                      {/* 快捷追问 / 参考输入按钮 */}
+                      {msg.quickOptions &&
+                        msg.quickOptions.filter(
+                          (opt) => opt.action !== 'fill_composer' || activeSession.workflowStage === 'guiding_input'
+                        ).length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {msg.quickOptions
+                              .filter(
+                                (opt) =>
+                                  opt.action !== 'fill_composer' || activeSession.workflowStage === 'guiding_input'
+                              )
+                              .map((opt, idx) => (
+                                <button
+                                  key={idx}
+                                  type="button"
+                                  onClick={() => handleQuickOptionClick(opt)}
+                                  className="px-2.5 py-1.5 rounded-md border border-[#e4e4e7] bg-white hover:bg-[#f1f5f9] hover:border-[#334155] text-xs text-[#334155] font-medium cursor-pointer transition-colors text-left"
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                          </div>
+                        )}
                     </div>
                   </div>
                 );
@@ -1612,35 +2931,35 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
 
             {/* 底部交互式输入与日志上传栏 */}
             <div className="border-t border-[#e4e4e7] bg-white px-4 py-3 space-y-2.5 shrink-0">
-              {/* 上下文感知的引导快捷栏 */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <div className="flex items-center gap-2 text-[#52525b] flex-wrap">
-                  <span className="font-semibold text-[#18181b]">
-                    {activeSession.status === '已完成'
-                      ? '可针对当前诊断报告继续追问细节'
-                      : activeSession.status === '分析中'
-                      ? activeSession.stageText
-                      : !activeSession.uploadedLog
-                      ? '引导第 1 步：请上传离线日志，或先输入故障现象'
-                      : !activeSession.symptomDescription
-                      ? '引导第 2 步：已载入日志，请描述具体故障现象'
-                      : '信息已齐备：可点击右侧“启动诊断”或补充更多现场细节'}
-                  </span>
-                </div>
+                <span className="font-semibold text-[#18181b]">
+                  {activeSession.workflowStage === 'completed'
+                    ? '诊断报告已展示在上方对话区，可继续追问或派发消缺工单'
+                    : activeSession.workflowStage === 'diagnosing'
+                    ? activeSession.stageText
+                    : activeSession.workflowStage === 'parsing_log'
+                    ? activeSession.stageText
+                    : activeSession.workflowStage === 'awaiting_upload'
+                    ? '步骤 1：请先上传离线故障日志，系统解析完成后将引导您输入故障现象'
+                    : activeSession.workflowStage === 'guiding_input'
+                    ? '步骤 2：请在下方对话框输入故障现象描述（必填：设备类型、故障设备、故障现象描述）'
+                    : activeMissingReq.length > 0
+                    ? `步骤 2：请补全必填项（${activeMissingReq.join('、')}），已填写 ${activeFilledCount}/${TOTAL_GUIDED_FIELDS} 项`
+                    : `步骤 2：必填项已齐备（已填 ${activeFilledCount}/${TOTAL_GUIDED_FIELDS} 项），可补充选填项或确认开始诊断`}
+                </span>
 
-                {activeSession.status === '待输入' && activeSession.uploadedLog && (
+                {activeSession.workflowStage === 'collecting_slots' && activeMissingReq.length === 0 && (
                   <button
                     type="button"
                     onClick={() => handleTriggerDiagnosis(activeSession.id)}
                     className="px-3 py-1 rounded bg-[#334155] hover:bg-[#1e293b] text-white font-semibold text-xs cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                   >
                     <Play className="w-3 h-3 fill-current" />
-                    <span>启动诊断</span>
+                    <span>确认并开始诊断</span>
                   </button>
                 )}
               </div>
 
-              {/* 文本输入 + 上传附件 + 发送按钮 */}
               <div className="flex items-end gap-2">
                 <input
                   ref={fileInputRef}
@@ -1653,7 +2972,7 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={activeSession.status === '分析中'}
+                  disabled={activeSession.status === '分析中' || activeSession.workflowStage === 'parsing_log'}
                   title="上传离线日志"
                   className="h-10 px-3 rounded-md border border-[#e4e4e7] bg-[#fafafa] hover:bg-[#f1f5f9] disabled:opacity-50 text-[#334155] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                 >
@@ -1670,14 +2989,14 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                       handleSendMessage();
                     }
                   }}
-                  disabled={activeSession.status === '分析中'}
+                  disabled={activeSession.status === '分析中' || activeSession.workflowStage === 'parsing_log'}
                   rows={2}
                   placeholder={
-                    activeSession.status === '已完成'
+                    activeSession.workflowStage === 'parsing_log'
+                      ? '步骤 1 离线故障日志正在解析中，解析完成后可输入故障现象描述...'
+                      : activeSession.status === '已完成'
                       ? '可继续追问本次诊断结论、排除逻辑或现场处置细节（Enter 发送）...'
-                      : !activeSession.uploadedLog
-                      ? '输入现场故障现象，或点击左侧“上传日志”/拖拽离线日志文件至此...'
-                      : '请描述具体故障现象（如设备部位、温升/压降/告警表现等），Enter 发送...'
+                      : '请描述设备类型、故障设备、故障发生时间、具体现象、组件型号、告警ID、故障发生时设备状态及指标（Enter 发送）...'
                   }
                   className="flex-1 px-3 py-2 text-xs bg-[#fafafa] border border-[#e4e4e7] rounded-md text-[#18181b] placeholder:text-[#a1a1aa] focus:bg-white focus:border-[#334155] focus:outline-none resize-none leading-relaxed"
                 />
@@ -1685,7 +3004,11 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSendMessage()}
-                  disabled={activeSession.status === '分析中' || !composerText.trim()}
+                  disabled={
+                    activeSession.status === '分析中' ||
+                    activeSession.workflowStage === 'parsing_log' ||
+                    !composerText.trim()
+                  }
                   className="h-10 px-4 rounded-md bg-[#334155] hover:bg-[#1e293b] disabled:bg-[#cbd5e1] disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                 >
                   <Send className="w-3.5 h-3.5" />
@@ -1697,7 +3020,7 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
         )}
       </div>
 
-      {/* 标准化现网离线诊断报告全屏弹窗 */}
+      {/* 标准化现网离线诊断报告全屏弹窗（可选全屏视图） */}
       {activeReportTask && (
         <AiDiagnosisReportModal
           task={activeReportTask}
@@ -1708,6 +3031,110 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
           }}
         />
       )}
+
+      {/* 相似案例详情与历史诊断报告弹窗 */}
+      {activeSimilarCase && (
+        <SimilarCaseDetailModal
+          item={activeSimilarCase}
+          onClose={() => setActiveSimilarCase(null)}
+          onNotify={(msg) => setToastMessage(msg)}
+        />
+      )}
+    </div>
+  );
+};
+
+// =========================================================================
+// 相似案例详情与历史诊断报告弹窗组件
+// =========================================================================
+
+interface SimilarCaseDetailModalProps {
+  item: SimilarCaseItem;
+  onClose: () => void;
+  onNotify?: (msg: string) => void;
+}
+
+const SimilarCaseDetailModal: React.FC<SimilarCaseDetailModalProps> = ({
+  item,
+  onClose,
+  onNotify
+}) => {
+  const report = buildDiagnosisReportContent(item.taskSnapshot);
+
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-200">
+      <div className="bg-[#f6f7f9] rounded-xl shadow-2xl border border-[#e4e4e7] w-full max-w-[1080px] max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+        <div className="px-5 py-3 bg-white border-b border-[#e4e4e7] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <History className="w-5 h-5 text-[#334155] shrink-0" />
+            <span className="font-mono text-xs font-bold text-[#334155] bg-[#f1f3f5] px-2 py-0.5 rounded border border-[#e4e4e7] tabular-nums">
+              {item.id}
+            </span>
+            <span className="font-mono text-xs font-bold text-[#16a34a] tabular-nums shrink-0">
+              相似度 {item.similarity.toFixed(1)}%
+            </span>
+            <span className="text-sm font-bold text-[#18181b] truncate">
+              {item.title}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 text-[#52525b] hover:text-[#18181b] hover:bg-[#f1f3f5] rounded-md transition-colors cursor-pointer"
+            title="关闭案例详情"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="px-5 py-3 bg-white border-b border-[#e4e4e7] text-xs space-y-1 shrink-0">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#52525b]">
+            <span>
+              <strong className="text-[#18181b]">参考局点：</strong>
+              {item.stationName}
+            </span>
+            <span>
+              <strong className="text-[#18181b]">故障设备：</strong>
+              {item.targetDevice}
+            </span>
+            <span className="font-mono tabular-nums">
+              <strong className="font-sans text-[#18181b]">发生时间：</strong>
+              {item.occurredAt}
+            </span>
+          </div>
+          <div className="text-[#52525b]">
+            <strong className="text-[#18181b]">匹配依据：</strong>
+            {item.matchedFeatures.join(' ｜ ')}
+          </div>
+          <div className="text-[#166534]">
+            <strong>历史现场闭环验证效果：</strong>
+            {item.resolutionEffect}
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto">
+          <StructuredDiagnosisReportView
+            taskInput={item.taskSnapshot}
+            report={report}
+            showExportActions={true}
+            onNotify={onNotify}
+          />
+        </div>
+
+        <div className="px-6 py-3 bg-white border-t border-[#e4e4e7] flex items-center justify-between gap-3 shrink-0">
+          <span className="text-xs text-[#52525b]">
+            该历史案例已完成现场消缺与长周期运行复验，可作为本次故障处置参考
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-1.5 bg-[#334155] hover:bg-[#1e293b] text-white rounded-md text-xs font-semibold cursor-pointer transition-colors"
+          >
+            关闭案例详情
+          </button>
+        </div>
+      </div>
     </div>
   );
 };
@@ -1739,7 +3166,6 @@ export const AiDiagnosisReportModal: React.FC<AiDiagnosisReportModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-200">
       <div className="bg-[#f6f7f9] rounded-xl shadow-2xl border border-[#e4e4e7] w-full max-w-[1080px] max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
-        {/* 模态顶部标题与关闭条 */}
         <div className="px-5 py-3 bg-white border-b border-[#e4e4e7] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <BrainCircuit className="w-5 h-5 text-[#334155] shrink-0" />
@@ -1761,7 +3187,6 @@ export const AiDiagnosisReportModal: React.FC<AiDiagnosisReportModalProps> = ({
           </button>
         </div>
 
-        {/* 导出/打印提醒条 */}
         {modalNotice && (
           <div className="px-5 py-2 bg-[#f6ffed] border-b border-[#b7eb8f] text-xs text-[#166534] flex items-center justify-between shrink-0">
             <span className="flex items-center gap-1.5 font-medium">
@@ -1778,7 +3203,6 @@ export const AiDiagnosisReportModal: React.FC<AiDiagnosisReportModalProps> = ({
           </div>
         )}
 
-        {/* 报告滚动阅读区 */}
         <div className="flex-1 overflow-y-auto">
           <StructuredDiagnosisReportView
             taskInput={task}
@@ -1788,7 +3212,6 @@ export const AiDiagnosisReportModal: React.FC<AiDiagnosisReportModalProps> = ({
           />
         </div>
 
-        {/* 报告底部操作栏 */}
         <div className="px-6 py-3.5 bg-white border-t border-[#e4e4e7] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
           <div className="text-xs text-[#52525b] flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-[#334155]" />

@@ -243,7 +243,7 @@ export const SubPagePlaceholder: React.FC<SubPagePlaceholderProps> = ({
       desc: '利用大模型与电化学物理机理模型对电芯历史时序曲线、充放电伏安特性进行解耦分析，精准定位电极活性物质损失、锂沉积或物理连接松动。',
       icon: BrainCircuit,
       color: 'text-[#722ED1] bg-[#F9F0FF] border-[#D3ADF7]',
-      badge: '专家大模型',
+      badge: '故障诊断',
       stats: [
         { label: '诊断分析准确率', value: '97.8%', unit: '', change: '基于10万+故障库', isPositive: true },
         { label: '平均诊断耗时', value: '1.2', unit: '秒', change: '秒级出具报告', isPositive: true },

@@ -15,6 +15,12 @@ export interface DiagnosisReportInput {
   evidenceMetric?: string;
   evidenceValue?: string;
   evidenceThreshold?: string;
+  deviceType?: string;
+  componentModel?: string;
+  alarmId?: string;
+  metricSummary?: string;
+  deviceState?: string;
+  faultTime?: string;
 }
 
 export interface DiagnosisReportContent {
@@ -73,7 +79,39 @@ export interface DiagnosisReportContent {
 }
 
 export function buildDiagnosisReportContent(task: DiagnosisReportInput): DiagnosisReportContent {
-  const combined = `${task.name} ${task.scenario} ${task.rootCause} ${task.targetDevice} ${task.symptomDetail || ''}`.toLowerCase();
+  const base = buildDiagnosisReportContentCore(task);
+  const extraEnvParts: string[] = [];
+  if (task.faultTime) extraEnvParts.push(`故障发生时间：${task.faultTime}`);
+  if (task.deviceType) extraEnvParts.push(`设备类型：${task.deviceType}`);
+  if (task.componentModel) extraEnvParts.push(`组件型号：${task.componentModel}`);
+  if (task.alarmId) extraEnvParts.push(`告警 ID：${task.alarmId}`);
+  if (task.deviceState) extraEnvParts.push(`设备状态：${task.deviceState}`);
+
+  const extraPhenomenonParts: string[] = [];
+  if (task.symptomDetail && task.symptomDetail.trim()) {
+    extraPhenomenonParts.push(task.symptomDetail.trim());
+  }
+  if (task.metricSummary && task.metricSummary.trim()) {
+    extraPhenomenonParts.push(`关键指标情况：${task.metricSummary.trim()}`);
+  }
+
+  if (extraEnvParts.length === 0 && extraPhenomenonParts.length === 0) {
+    return base;
+  }
+
+  return {
+    ...base,
+    componentName: task.componentModel ? `${base.componentName}（${task.componentModel}）` : base.componentName,
+    stationEnv: extraEnvParts.length > 0 ? `${base.stationEnv} ${extraEnvParts.join(' ｜ ')}。` : base.stationEnv,
+    faultPhenomenon:
+      extraPhenomenonParts.length > 0
+        ? `${extraPhenomenonParts.join('；')}（定界摘要：${base.faultPhenomenon}）`
+        : base.faultPhenomenon
+  };
+}
+
+function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisReportContent {
+  const combined = `${task.name} ${task.scenario} ${task.rootCause} ${task.targetDevice} ${task.deviceType || ''} ${task.componentModel || ''} ${task.alarmId || ''} ${task.metricSummary || ''} ${task.deviceState || ''} ${task.symptomDetail || ''}`.toLowerCase();
   const logLabel = task.logFileName ? `${task.logFileName}${task.logFileSize ? `（${task.logFileSize}）` : ''}` : '现场高精度录波包（100Hz）';
 
   // 1. 夜间无功越限跳闸 (PCS 控制器弱网无功调节超调场景)
