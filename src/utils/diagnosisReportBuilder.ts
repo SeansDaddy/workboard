@@ -52,6 +52,15 @@ export interface DiagnosisReportContent {
     status: string;
     isAlert?: boolean;
   }>;
+  alarmList: Array<{
+    alarmId: string;
+    alarmName: string;
+    severity: '严重' | '重要' | '提示';
+    sourceDevice: string;
+    occurredAt: string;
+    status: string;
+    isRootTrigger?: boolean;
+  }>;
   logs: Array<{
     text: string;
     isAlert?: boolean;
@@ -95,12 +104,29 @@ export function buildDiagnosisReportContent(task: DiagnosisReportInput): Diagnos
     extraPhenomenonParts.push(`关键指标情况：${task.metricSummary.trim()}`);
   }
 
+  const updatedAlarmList =
+    task.alarmId && task.alarmId.trim()
+      ? base.alarmList.map((item, idx) =>
+          item.isRootTrigger || (idx === 0 && !base.alarmList.some((a) => a.isRootTrigger))
+            ? {
+                ...item,
+                alarmId: task.alarmId!.trim(),
+                sourceDevice: task.targetDevice || item.sourceDevice
+              }
+            : item
+        )
+      : base.alarmList;
+
   if (extraEnvParts.length === 0 && extraPhenomenonParts.length === 0) {
-    return base;
+    return {
+      ...base,
+      alarmList: updatedAlarmList
+    };
   }
 
   return {
     ...base,
+    alarmList: updatedAlarmList,
     componentName: task.componentModel ? `${base.componentName}（${task.componentModel}）` : base.componentName,
     stationEnv: extraEnvParts.length > 0 ? `${base.stationEnv} ${extraEnvParts.join(' ｜ ')}。` : base.stationEnv,
     faultPhenomenon:
@@ -144,6 +170,12 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
         { item: '无功比例增益 Kp', current: '8 / 10', baseline: '5 / 10', status: '档位偏高', isAlert: true },
         { item: '弱网阻尼补偿', current: '3 / 10（未强化）', baseline: '随网侧阻抗适配', status: '阻尼偏弱', isAlert: true }
       ],
+      alarmList: [
+        { alarmId: 'ALM-PCS-3012', alarmName: '弱网无功调节振荡预警', severity: '重要', sourceDevice: task.targetDevice || 'PCS-01~18 控制器', occurredAt: '22:14:15.802', status: '未恢复' },
+        { alarmId: 'ALM-SYS-2108', alarmName: '控制核心 CPU 高负载告警 (78%)', severity: '重要', sourceDevice: task.targetDevice || 'PCS-主控板', occurredAt: '22:14:21.319', status: '伴随并发' },
+        { alarmId: 'ALM-PCS-1042', alarmName: '交流侧过压保护跳闸 (V_ac > 115%)', severity: '严重', sourceDevice: '18/30 台 PCS 单元', occurredAt: '22:14:23.044', status: '保护动作闭锁（根因关联）', isRootTrigger: true },
+        { alarmId: 'ALM-GRID-0405', alarmName: '子阵并网断路器分闸状态变位', severity: '提示', sourceDevice: '35kV 并网柜开关', occurredAt: '22:14:23.190', status: '联动分闸' }
+      ],
       logs: [
         { text: '[22:14:02.118] [Q-CTRL] Night reactive voltage regulation enabled; target=Q/V_loop, Kp=8/10' },
         { text: '[22:14:09.450] [Q-CTRL] Q_ref step issued on weak-grid feeder; overshoot detected (+28% Q_cmd)' },
@@ -152,7 +184,7 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
         { text: '[22:14:23.044] [PROT] AC_OVERVOLTAGE_TRIP triggered (V_ac > 115% rated); 18/30 PCS opened', isAlert: true }
       ],
       perfChart: {
-        title: '证据 3：性能指标时序曲线图（交流电压 %pu / 无功摆动 / 控制 CPU %）',
+        title: '证据 4：性能指标时序曲线图（交流电压 %pu / 无功摆动 / 控制 CPU %）',
         thresholdLabel: '过压保护限值 115%',
         thresholdY: 60,
         yTicks: ['100', '60', '0'],
@@ -204,6 +236,11 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
         { item: '充放电库仑效率', current: '96.4%', baseline: '≥ 99.5%', status: '效率偏低 (-3.1%)', isAlert: true },
         { item: '采样线接触压降抖动', current: '< 0.5 mV', baseline: '≤ 1.0 mV', status: '采样回路正常', isAlert: false }
       ],
+      alarmList: [
+        { alarmId: 'ALM-BMS-4106', alarmName: '单体静置压降斜率越限 (K-value 偏高)', severity: '重要', sourceDevice: task.targetDevice || 'Rack#05 Cell#16', occurredAt: '03:15:40.218', status: '持续告警' },
+        { alarmId: 'ALM-BMS-4119', alarmName: '簇内单体开路压差散度超标 (68mV)', severity: '重要', sourceDevice: 'Rack#05 BMU-02', occurredAt: '06:30:11.504', status: '持续告警' },
+        { alarmId: 'ALM-BMS-5008', alarmName: '电芯内部微短路二级预警', severity: '严重', sourceDevice: task.targetDevice || 'Rack#05 Cell#16', occurredAt: '09:02:18.880', status: '已限流至 0.2C（根因关联）', isRootTrigger: true }
+      ],
       logs: [
         { text: '[00:05:12.040] [BMS-IDLE] Cluster #05 entered rest state; I_bus=0.0A, Cell#16=3.321V' },
         { text: '[03:15:40.218] [K-CALC] Cell#16 OCV dropped by 9.1mV in 3h; slope=3.03mV/h (>0.3mV/h limit)' },
@@ -212,7 +249,7 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
         { text: '[09:02:18.880] [PROT] CELL_MICRO_SHORT_WARN triggered on Rack#05 Cell#16; limit rate to 0.2C', isAlert: true }
       ],
       perfChart: {
-        title: '证据 3：性能指标时序曲线图（静置 OCV 跌落 mV / K值斜率 / 簇内压差 mV）',
+        title: '证据 4：性能指标时序曲线图（静置 OCV 跌落 mV / K值斜率 / 簇内压差 mV）',
         thresholdLabel: '微短路判定压降阈值 15mV',
         thresholdY: 60,
         yTicks: ['30mV', '15mV', '0mV'],
@@ -264,6 +301,11 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
         { item: 'IGBT 模块温升 ΔT', current: '+11.2 ℃', baseline: '≤ +4.0 ℃', status: '热阻劣变 +35%', isAlert: true },
         { item: '同母线电网背景谐波', current: '1.1%', baseline: '≤ 2.0%', status: '电网背景正常', isAlert: false }
       ],
+      alarmList: [
+        { alarmId: 'ALM-PCS-2204', alarmName: '网侧电压谐波畸变率 THDu 越限预警 (4.8%)', severity: '重要', sourceDevice: task.targetDevice || 'PCS-01', occurredAt: '16:12:19.720', status: '持续告警（根因关联）', isRootTrigger: true },
+        { alarmId: 'ALM-PCS-2315', alarmName: 'B 相 IGBT 功率模组散热器过温告警 (79.4℃)', severity: '严重', sourceDevice: `${task.targetDevice || 'PCS-01'} Phase-B`, occurredAt: '16:25:04.018', status: '触发降额保护' },
+        { alarmId: 'ALM-EMS-0812', alarmName: '变流器有功输出自动限功率至 75% Pn', severity: '提示', sourceDevice: task.targetDevice || 'PCS-01', occurredAt: '16:28:45.600', status: '策略生效中' }
+      ],
       logs: [
         { text: '[15:42:08.112] [PCS-RUN] PCS-01 active power ramp up to 1.0 Pn; grid background THDu=1.1%' },
         { text: '[15:56:33.405] [PQ-MON] Output feeder THDu climbed to 4.1%; 19th/21st switching harmonics elevated' },
@@ -272,7 +314,7 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
         { text: '[16:28:45.600] [DERATE] IGBT_OVER_TEMP_DERATING active; power capped at 75% Pn', isAlert: true }
       ],
       perfChart: {
-        title: '证据 3：性能指标时序曲线图（网侧 THDu % / IGBT 温度 ℃ / 功率限幅 %）',
+        title: '证据 4：性能指标时序曲线图（网侧 THDu % / IGBT 温度 ℃ / 功率限幅 %）',
         thresholdLabel: 'THDu 告警限值 4.5% / 结温上限',
         thresholdY: 60,
         yTicks: ['100', '60', '0'],
@@ -324,6 +366,11 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
         { item: '定期满充校准周期', current: '已超 45 天未执行', baseline: '每 30 天执行 1 次', status: '策略缺失', isAlert: true },
         { item: '电芯本体 SOH 评估', current: '95.6%', baseline: '≥ 80.0%', status: '活性物质完好', isAlert: false }
       ],
+      alarmList: [
+        { alarmId: 'ALM-EMS-1204', alarmName: '电池簇长期未满充校准提示 (已超 45 天)', severity: '提示', sourceDevice: task.targetDevice || 'Rack#02 BMS', occurredAt: '13:12:04.220', status: '待执行校准' },
+        { alarmId: 'ALM-BMS-3402', alarmName: '充电末端单体压差超限告警 (ΔV=68mV)', severity: '重要', sourceDevice: task.targetDevice || 'Rack#02 Cell#08', occurredAt: '14:02:11.615', status: '持续告警' },
+        { alarmId: 'ALM-BMS-3410', alarmName: '单体过压保护提前截止充电 (SOC=92.2%)', severity: '严重', sourceDevice: task.targetDevice || 'Rack#02 Cell#08', occurredAt: '14:04:00.310', status: '触发充电截止（根因关联）', isRootTrigger: true }
+      ],
       logs: [
         { text: '[13:12:04.220] [BMS-CYCLE] Continuous shallow cycling days=45 without 100% SOC calibration point' },
         { text: '[13:45:19.008] [ICA-MODEL] dQ/dV phase shift observed (+3.4% SOC offset); peak height intact' },
@@ -332,7 +379,7 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
         { text: '[14:06:15.102] [AI-DIAG] Capacity loss is 100% recoverable via 0.1C slow charge & balancing', isAlert: false }
       ],
       perfChart: {
-        title: '证据 3：性能指标时序曲线图（末端单体压差 mV / 簇 SOC % / 均衡电流）',
+        title: '证据 4：性能指标时序曲线图（末端单体压差 mV / 簇 SOC % / 均衡电流）',
         thresholdLabel: '压差告警基线 40mV',
         thresholdY: 90,
         yTicks: ['80mV', '40mV', '0mV'],
@@ -384,6 +431,12 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
         { item: '直流汇流柜相对湿度', current: '92% RH', baseline: '≤ 70% RH', status: '高湿凝露风险', isAlert: true },
         { item: '电芯单体采样平衡度', current: 'ΔV = 12 mV', baseline: '≤ 30 mV', status: '电芯本体无漏液', isAlert: false }
       ],
+      alarmList: [
+        { alarmId: 'ALM-ENV-0903', alarmName: '直流汇流柜环境相对湿度高告警 (92% RH)', severity: '重要', sourceDevice: '直流汇流柜温湿度传感器', occurredAt: '03:40:12.110', status: '持续告警' },
+        { alarmId: 'ALM-IMD-1801', alarmName: '正极母线对地绝缘阻抗一级预警 (140 kΩ)', severity: '重要', sourceDevice: task.targetDevice || 'IMD 绝缘监测单元', occurredAt: '04:32:08.512', status: '升级为严重' },
+        { alarmId: 'ALM-IMD-1805', alarmName: '直流正极对地绝缘阻抗越限严重告警 (45 kΩ)', severity: '严重', sourceDevice: task.targetDevice || 'Rack#01 直流正极母线', occurredAt: '05:14:22.904', status: '并网闭锁（根因关联）', isRootTrigger: true },
+        { alarmId: 'ALM-PCS-0118', alarmName: '直流侧故障闭锁待机保护动作', severity: '提示', sourceDevice: '关联 PCS 并网单元', occurredAt: '05:15:01.008', status: '联动闭锁' }
+      ],
       logs: [
         { text: '[03:40:12.110] [ENV-MON] DC combiner cabinet ambient humidity reached 88% RH; dew-point gap=1.2℃' },
         { text: '[04:32:08.512] [IMD-MON] Positive bus R_iso+ dropped rapidly from 1200kΩ to 140kΩ' },
@@ -392,7 +445,7 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
         { text: '[05:16:10.330] [AI-DIAG] Leakage signature matches moisture creepage at Rack#01 entry gland', isAlert: false }
       ],
       perfChart: {
-        title: '证据 3：性能指标时序曲线图（正极绝缘阻抗 kΩ / 负极绝缘阻抗 / 柜内湿度 %RH）',
+        title: '证据 4：性能指标时序曲线图（正极绝缘阻抗 kΩ / 负极绝缘阻抗 / 柜内湿度 %RH）',
         thresholdLabel: '绝缘安全告警红线 50kΩ',
         thresholdY: 140,
         yTicks: ['1200kΩ', '400kΩ', '50kΩ'],
@@ -444,6 +497,11 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
         { item: '膨胀水箱液位高度', current: '18% (低液位)', baseline: '50% ~ 80%', status: '急需补液检漏', isAlert: true },
         { item: '循环泵三相驱动电流', current: '4.2 A (平稳)', baseline: '4.0 ~ 4.5 A', status: '泵体运行正常', isAlert: false }
       ],
+      alarmList: [
+        { alarmId: 'ALM-THM-2408', alarmName: '膨胀水箱液位低于预警下限 (20%)', severity: '重要', sourceDevice: task.targetDevice || '液冷 Chiller 水箱', occurredAt: '02:30:18.204', status: '持续告警' },
+        { alarmId: 'ALM-THM-2415', alarmName: '液冷二次侧稳态管压持续下跌趋势告警 (0.19MPa)', severity: '严重', sourceDevice: task.targetDevice || '液冷循环主回路', occurredAt: '04:00:05.112', status: '未恢复（根因关联）', isRootTrigger: true },
+        { alarmId: 'ALM-BMS-0612', alarmName: '电池舱单簇出液温差轻微扩大提示 (+1.8℃)', severity: '提示', sourceDevice: 'Pack#03-08 冷却支路', occurredAt: '04:12:40.000', status: '联动监测中' }
+      ],
       logs: [
         { text: '[00:10:00.000] [CHILLER] Steady-state supply pressure=0.25MPa, coolant_temp=22.4℃' },
         { text: '[12:00:00.000] [CHILLER] Compensated pressure drifted to 0.22MPa; level sensor=34%' },
@@ -451,7 +509,7 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
         { text: '[04:00:05.112] [PROT] COOLANT_PRESSURE_TREND_ALARM active (P=0.19MPa vs limit 0.18MPa)', isAlert: true }
       ],
       perfChart: {
-        title: '证据 3：性能指标时序曲线图（液冷稳态压力 MPa / 膨胀水箱液位 % / 冷却液温 ℃）',
+        title: '证据 4：性能指标时序曲线图（液冷稳态压力 MPa / 膨胀水箱液位 % / 冷却液温 ℃）',
         thresholdLabel: '低压停机保护阈值 0.18 MPa',
         thresholdY: 135,
         yTicks: ['0.30MPa', '0.22MPa', '0.15MPa'],
@@ -502,6 +560,12 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
       { item: '极柱最高温度 / 温差 ΔT', current: '43.6 ℃ / ΔT=9.4 ℃', baseline: '≤ 36.0 ℃ / ΔT≤3.0 ℃', status: '一级过温预警', isAlert: true },
       { item: '静置自放电速率 (K-value)', current: '0.18 mV/h', baseline: '≤ 0.30 mV/h', status: '排除内部微短路', isAlert: false }
     ],
+    alarmList: [
+      { alarmId: 'ALM-BMS-2031', alarmName: '模组正极柱温升速率异常预警 (0.38℃/min)', severity: '重要', sourceDevice: task.targetDevice || '03#模组 BMU-04', occurredAt: '10:08:44.910', status: '持续告警' },
+      { alarmId: 'ALM-BMS-2045', alarmName: '大电流工况下模组采样压降偏移告警 (ΔV=68mV)', severity: '重要', sourceDevice: task.targetDevice || '03#模组正极端子', occurredAt: '10:12:03.450', status: '伴随并发' },
+      { alarmId: 'ALM-BMS-2104', alarmName: '极柱一级过温差保护预警 (T_max=43.6℃, ΔT=9.4℃)', severity: '严重', sourceDevice: task.targetDevice || '03#模组极柱铜排', occurredAt: '10:14:52.018', status: '已降额限流 40%（根因关联）', isRootTrigger: true },
+      { alarmId: 'ALM-EMS-0318', alarmName: 'Rack#04 放电功率折减限幅执行通知', severity: '提示', sourceDevice: 'EMS 能量管理系统', occurredAt: '10:14:53.200', status: '策略生效中' }
+    ],
     logs: [
       { text: '[09:42:10.105] [EMS-DIS] Rack#04 started 0.5C peak shaving discharge; I_dc=150A, T_mod03=31.2℃' },
       { text: '[09:55:18.332] [THERM-MON] Mod#03 positive terminal temp climbed to 38.4℃ (+4.8℃ vs cluster avg)' },
@@ -510,7 +574,7 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
       { text: '[10:14:52.018] [PROT] TEMP_DIFF_ALARM_L1 triggered; Rack#04 discharge power derated by 40%', isAlert: true }
     ],
     perfChart: {
-      title: '证据 3：性能指标时序曲线图（极柱实测温度 ℃ / 同簇基准温度 ℃ / 放电 IR 压降 mV）',
+      title: '证据 4：性能指标时序曲线图（极柱实测温度 ℃ / 同簇基准温度 ℃ / 放电 IR 压降 mV）',
       thresholdLabel: '一级温升预警限值 42℃',
       thresholdY: 60,
       yTicks: ['45℃', '35℃', '25℃'],
@@ -678,6 +742,8 @@ export function generateStandaloneDiagnosisReportHtml(
     table.cfg-table th, table.cfg-table td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; }
     table.cfg-table th { background: var(--surface-subtle); font-weight: 700; }
     .flag-alert { color: var(--alert); font-weight: 700; }
+    .flag-warn { color: #b45309; font-weight: 600; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
     .log-box {
       background: #fafafa;
       border: 1px solid var(--line);
@@ -772,7 +838,7 @@ export function generateStandaloneDiagnosisReportHtml(
         </svg>
       </div>
 
-      <div class="sub-title">定界证据（纵向排列：配置 / 日志 / 性能）</div>
+      <div class="sub-title">定界证据（纵向排列：配置 / 告警列表 / 日志 / 性能）</div>
       <div class="evidence-stack">
         <div class="ev-block">
           <div class="ev-title">证据 1：配置参数核对表</div>
@@ -802,7 +868,38 @@ export function generateStandaloneDiagnosisReportHtml(
         </div>
 
         <div class="ev-block">
-          <div class="ev-title">证据 2：带时间戳的关键操作与告警日志</div>
+          <div class="ev-title">证据 2：关联告警列表</div>
+          <table class="cfg-table">
+            <thead>
+              <tr>
+                <th>告警 ID</th>
+                <th>告警名称</th>
+                <th>告警级别</th>
+                <th>触发设备</th>
+                <th>发生时间</th>
+                <th>处理状态</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${report.alarmList
+                .map(
+                  (alarm) => `
+                <tr>
+                  <td><code class="tabular-nums">${alarm.alarmId}</code></td>
+                  <td>${alarm.alarmName}</td>
+                  <td class="${alarm.severity === '严重' ? 'flag-alert' : alarm.severity === '重要' ? 'flag-warn' : ''}">${alarm.severity}</td>
+                  <td>${alarm.sourceDevice}</td>
+                  <td><code class="tabular-nums">${alarm.occurredAt}</code></td>
+                  <td class="${alarm.isRootTrigger ? 'flag-alert' : ''}">${alarm.status}</td>
+                </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="ev-block">
+          <div class="ev-title">证据 3：带时间戳的关键操作与告警日志</div>
           <div class="log-box">
             ${report.logs
               .map(

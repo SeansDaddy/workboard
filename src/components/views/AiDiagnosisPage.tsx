@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   BrainCircuit,
   Check,
   CheckCircle2,
   Clock,
+  Compass,
   ExternalLink,
   FileCode,
   History,
@@ -15,6 +17,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  ShieldCheck,
   Sparkles,
   UploadCloud,
   X
@@ -101,10 +104,48 @@ interface AgentStep {
   timestamp?: string;
 }
 
+export type FeatureMode = 'knowledge_qa' | 'fault_diagnosis' | 'exploration';
+
+interface FeatureModeMeta {
+  id: FeatureMode;
+  title: string;
+  tagLabel: string;
+  description: string;
+  highlights: string[];
+}
+
+const FEATURE_MODE_OPTIONS: FeatureModeMeta[] = [
+  {
+    id: 'knowledge_qa',
+    title: '知识问答',
+    tagLabel: '默认',
+    description: '能源知识问答、常见问题速查、常见操作指引、告警处置方案、参数配置说明',
+    highlights: ['能源知识问答', '常见问题速查', '常见操作指引', '告警处置方案', '参数配置说明']
+  },
+  {
+    id: 'fault_diagnosis',
+    title: '故障诊断',
+    tagLabel: '深度',
+    description: '支持上传日志文件进行故障诊断、运维数据统计分析、数据挖掘与异常定位',
+    highlights: ['上传日志文件故障诊断', '运维数据统计分析', '数据挖掘与异常定位']
+  },
+  {
+    id: 'exploration',
+    title: '探索模式',
+    tagLabel: '探索',
+    description: '进入 AI 工作台、通过对话框方式探索、交互式运维场景推演',
+    highlights: ['进入 AI 工作台', '对话框方式探索', '交互式运维场景推演']
+  }
+];
+
+function getFeatureModeLabel(mode: FeatureMode): string {
+  return FEATURE_MODE_OPTIONS.find((m) => m.id === mode)?.title || '知识问答';
+}
+
 interface QuickActionOption {
   label: string;
   value: string;
-  action: 'ask_followup' | 'trigger_diagnosis' | 'fill_composer';
+  action: 'ask_followup' | 'trigger_diagnosis' | 'fill_composer' | 'ask_qa';
 }
 
 type WorkflowStage =
@@ -122,6 +163,9 @@ interface ChatMessage {
   content: string;
   attachment?: LogAttachment;
   kind?:
+    | 'mode_intro'
+    | 'qa_answer'
+    | 'exploration_notice'
     | 'greeting'
     | 'log_parse_progress'
     | 'symptom_prompt'
@@ -141,11 +185,12 @@ interface ChatMessage {
 interface DiagnosisSession {
   id: string;
   title: string;
+  featureMode: FeatureMode;
   stationName: string;
   targetDevice: string;
   scenario: string;
   model: string;
-  status: '待输入' | '分析中' | '已完成' | '已失败';
+  status: '对话中' | '待输入' | '分析中' | '已完成' | '已失败';
   workflowStage: WorkflowStage;
   logParseProgress: number;
   logParseSteps: LogParseStep[];
@@ -620,6 +665,171 @@ function inferDiagnosisOutcome(
   };
 }
 
+function buildKnowledgeQaReply(question: string): {
+  answer: string;
+  followups: QuickActionOption[];
+} {
+  const q = question.toLowerCase();
+
+  // 1. 告警处置方案（过压跳闸 / PCS 告警）
+  if (q.includes('alm-pcs') || q.includes('过压') || q.includes('无功') || q.includes('跳闸')) {
+    return {
+      answer:
+        '【告警处置方案 · PCS 交流过压 / 弱网无功振荡（ALM-PCS-OV-108 / ALM-PCS-1042）】\n\n' +
+        '1. 常见诱因：夜间低负荷或低短路比（SCR 偏低）弱电网工况下，若无功比例增益 Kp 档位偏高（如 8/10）且阻尼补偿不足，无功调节闭环易产生超调摆动，抬升并网点交流电压至 >115%pu 触发过压保护。\n' +
+        '2. 应急处置步骤：\n' +
+        '   • 临时降额与参数稳健化：调压前将无功比例增益 Kp 下调至 5/10，或临时切换至固定无功/限幅模式；\n' +
+        '   • 分批复归并网：确认交流母线电压回落至稳态合格区间后清除过压告警，分批合闸并网（避免一次性批量投入冲击母线）；\n' +
+        '   • 固件闭环：检查 PCS 控制器版本是否为 V200R024C10SPC100，计划窗口升级至修复版本 V200R024C10SPC120。\n' +
+        '3. 如需结合现场录波定位具体跳闸台位与波形原因，可切换至「故障诊断」模式上传录波包。',
+      followups: [
+        { label: '参数说明：无功比例增益 Kp 与弱网阻尼建议值', value: 'PCS 弱网工况下的无功比例增益 Kp 与阻尼补偿参数配置标准是什么？', action: 'ask_qa' },
+        { label: '告警处置：IGBT 过温与谐波畸变 ALM-IGBT-OT-509', value: 'ALM-IGBT-OT-509 IGBT 过温降额告警如何排查和处置？', action: 'ask_qa' }
+      ]
+    };
+  }
+
+  // 2. 告警处置方案（IGBT / 谐波）
+  if (q.includes('igbt') || q.includes('谐波') || q.includes('thdu') || q.includes('509')) {
+    return {
+      answer:
+        '【告警处置方案 · 网侧谐波与 IGBT 过温降额（ALM-IGBT-OT-509 / ALM-PCS-2204）】\n\n' +
+        '1. 常见特征：满功率调峰期间网侧电压谐波畸变率 THDu 升至 4.5%~4.8%（逼近国标 5.0% 限值），单相 IGBT 散热器温升偏高（ΔT > 10℃）并触发 75% 限功率保护。\n' +
+        '2. 排查与处置流程：\n' +
+        '   • 区分电网背景谐波：比对同母线其他出线单元 THDu（若背景 ≤2.0%，则锁定为本机 LCL 滤波回路衰减）；\n' +
+        '   • 临时限功率运行：先将功率上限限制在 70% Pn 以内，控制 IGBT 结温安全裕度；\n' +
+        '   • 停机维保：断开交直流开关并充分放电至 <36V 后，用 LCR 电桥检测 C3/C4 滤波电容容值，成组更换衰减 >15% 的电容并清理风道、重涂导热硅脂。',
+      followups: [
+        { label: '参数说明：THDu 稳健基线与 IGBT 温升标准', value: '储能系统关键保护参数与稳健基线配置有哪些？', action: 'ask_qa' },
+        { label: '告警处置：直流绝缘阻抗低阻告警 ALM-IMD-LOW-402', value: '直流母线绝缘阻抗下降（ALM-IMD-LOW-402）如何分段摇测排查？', action: 'ask_qa' }
+      ]
+    };
+  }
+
+  // 3. 绝缘阻抗 / 漏电排查
+  if (q.includes('绝缘') || q.includes('摇测') || q.includes('imd') || q.includes('凝露') || q.includes('402')) {
+    return {
+      answer:
+        '【告警处置与操作指引 · 直流绝缘阻抗骤降（ALM-IMD-LOW-402 / ALM-IMD-1805）】\n\n' +
+        '1. 判定基线：直流对地绝缘稳健基线为 ≥500 kΩ，保护告警红线为 50 kΩ；高湿时段（RH ≥ 85%）单极阻抗骤降多与穿舱密封凝露沿面漏电有关。\n' +
+        '2. 分段摇测操作指引：\n' +
+        '   • 立即闭锁并网指令，开启电池舱除湿机与空调强制除湿；\n' +
+        '   • 断开直流总断路器后逐簇分断，使用 1000V 绝缘兆欧表分段摇测定位低绝缘支路；\n' +
+        '   • 清理烘干受潮穿舱端子与密封胶圈并重施防潮绝缘密封胶泥，确认 R60 ≥ 20 MΩ 后方可恢复送电。',
+      followups: [
+        { label: '常见问题：如何区分极柱发热与电芯微短路？', value: '极柱过热发热和电芯内部微短路在特征上有什么区别？', action: 'ask_qa' },
+        { label: '操作指引：液冷管路补液与保压检漏步骤', value: '液冷系统稳态压力下降时如何执行补液与保压检漏？', action: 'ask_qa' }
+      ]
+    };
+  }
+
+  // 4. 电芯微短路 / K值 / 自放电
+  if (q.includes('微短路') || q.includes('k值') || q.includes('k 值') || q.includes('自放电') || q.includes('316')) {
+    return {
+      answer:
+        '【能源知识与快速排查 · 电芯微短路与静置自放电 K 值判定】\n\n' +
+        '1. 机理定义：K 值指电芯在零电流静置状态下的单位时间开路电压降（mV/h）。正常磷酸铁锂电芯静置 K 值基线为 ≤0.30 mV/h。\n' +
+        '2. 典型异常特征：\n' +
+        '   • 单体静置压降斜率显著高于同簇中位数（如达 2.5~3.0 mV/h，超标 8~10 倍），且曲线平滑线性跌落（排除采样插针虚接毛刺）；\n' +
+        '   • 伴随整簇充放电库仑效率偏低（如 <97.5%）与簇内压差持续拉大。\n' +
+        '3. 处置指引（ALM-CELL-MS-316）：立即将所在电池簇限流至 0.2C 以内并避免满充，现场用毫欧内阻仪与 24h 静置压降复测确认后，停簇更换同批次备用模组并主动均衡至压差 ≤15mV。',
+      followups: [
+        { label: '操作指引：SOC 离散与 0.1C 满充主动均衡流程', value: '电池簇 SOC 一致性离散时如何执行 0.1C 满充主动均衡校准？', action: 'ask_qa' },
+        { label: '常见问题：极柱发热与力矩松动如何排查？', value: '模组极柱温度偏高、温差 ΔT 扩大怎么处理？', action: 'ask_qa' }
+      ]
+    };
+  }
+
+  // 5. SOC 校准与主动均衡操作指引
+  if (q.includes('soc') || q.includes('均衡') || q.includes('校准') || q.includes('容量') || q.includes('浅充浅放')) {
+    return {
+      answer:
+        '【常见操作指引 · 电池簇 SOC 一致性校准与 0.1C 满充均衡 SOP】\n\n' +
+        '1. 触发条件：长期 20%~80% 浅充浅放（超过 30 天未满充）导致磷酸铁锂平坦 OCV 平台区安时积分漂移、满充末端压差 ΔV > 40mV 或有效可用容量缩水。\n' +
+        '2. 标准操作步骤：\n' +
+        '   • 阶段一（慢充触顶）：在夜间谷电时段下发 0.1C 小电流慢充至 100% 满电态（若个别单体逼近 3.65V 保护可降流至 0.05C）；\n' +
+        '   • 阶段二（静置均衡）：满充后保持静置 2 小时，触发 BMS 均衡电路消除末端极化差异（超差 >25mV 可辅以 10A 便携式主动均衡仪单点补电）；\n' +
+        '   • 阶段三（完整校准）：执行 1 次 0.2C 完整标准放电以校准安时积分基准，并在 EMS 固化“每 30 天自动满充校准 1 次”策略，验收标准为末端压差收敛至 ≤20mV。',
+      followups: [
+        { label: '参数说明：储能站关键保护与基线参数汇总', value: '储能系统关键保护参数与稳健基线配置有哪些？', action: 'ask_qa' },
+        { label: '告警处置：ALM-PCS-OV-108 过压跳闸如何处理？', value: 'ALM-PCS-OV-108 PCS 交流过压保护跳闸如何处置？', action: 'ask_qa' }
+      ]
+    };
+  }
+
+  // 6. 极柱过热 / 紧固力矩 / 接触内阻
+  if (q.includes('极柱') || q.includes('发热') || q.includes('温差') || q.includes('力矩') || q.includes('内阻') || q.includes('204')) {
+    return {
+      answer:
+        '【常见问题速查与处置 · 模组极柱过热与接触内阻劣变（ALM-BMS-TD-204）】\n\n' +
+        '1. 故障机理：直流一次侧端子螺栓紧固力矩衰减（如跌至 4.2 N·m，标准基线 8.0±0.5 N·m）或铜排氧化，使接触电阻由 ≤0.12 mΩ 升至 0.85 mΩ 以上。大电流放电时由焦耳热 Q=I²Rt 引发极柱温升（ΔT > 8℃）及额外欧姆压降（ΔV > 50mV）。\n' +
+        '2. 区分微短路要点：极柱故障的静置自放电 K 值正常（≤0.30 mV/h），且发热高度集中在大电流充放电期间。\n' +
+        '3. 现场消缺操作指引：\n' +
+        '   • 临时限制所在簇电流 ≤0.25C（焦耳热可下降 75%）；\n' +
+        '   • 断开直流断路器并验电挂牌后，打磨清理铜排氧化层并涂抹薄层导电防氧化膏；\n' +
+        '   • 使用已校准数显绝缘扭力扳手按 8.0±0.5 N·m 对角复紧，恢复送电 0.2C 试放电 15 分钟验证 ΔT ≤ 2.5℃。',
+      followups: [
+        { label: '操作指引：液冷管路微渗漏如何补液保压？', value: '液冷系统稳态压力下降时如何执行补液与保压检漏？', action: 'ask_qa' },
+        { label: '参数说明：查看全站核心基线阈值对照表', value: '储能系统关键保护参数与稳健基线配置有哪些？', action: 'ask_qa' }
+      ]
+    };
+  }
+
+  // 7. 液冷系统操作指引
+  if (q.includes('液冷') || q.includes('压力') || q.includes('补液') || q.includes('chiller') || q.includes('渗漏')) {
+    return {
+      answer:
+        '【常见操作指引 · 液冷热管理系统压力衰减排查与保压检漏】\n\n' +
+        '1. 基线标准：液冷闭式循环额定稳态压力为 0.24~0.28 MPa，低压预警/停机阈值 0.18 MPa；膨胀水箱液位应保持在 50%~80%。\n' +
+        '2. 现场处置步骤：\n' +
+        '   • 避免连续 1C 满功率运行，实时监视出液温度与温差变化；\n' +
+        '   • 沿插箱快插母头、二次侧汇流歧管逐一擦拭检漏，更换老化破损的密封 O 型圈；\n' +
+        '   • 补充同型号低电导率（≤5 μS/cm）50% 乙二醇冷却液至 70% 视窗刻度（严禁混加自来水），开启自动排气后执行 0.35 MPa 静态保压 30 分钟（压降 ≤0.005 MPa 为合格）。',
+      followups: [
+        { label: '告警处置：直流绝缘阻抗低阻排查指引', value: '直流母线绝缘阻抗下降（ALM-IMD-LOW-402）如何分段摇测排查？', action: 'ask_qa' },
+        { label: '参数说明：储能核心阈值与基线参数表', value: '储能系统关键保护参数与稳健基线配置有哪些？', action: 'ask_qa' }
+      ]
+    };
+  }
+
+  // 8. 参数配置说明汇总
+  if (q.includes('参数') || q.includes('配置') || q.includes('基线') || q.includes('阈值') || q.includes('标准')) {
+    return {
+      answer:
+        '【参数配置说明 · 储能电站关键运行与保护基线汇总】\n\n' +
+        '• PCS 无功比例增益 Kp：稳健推荐值 5/10（弱网场景需同步启用阻抗适配阻尼补偿；≥8/10 易触发无功超调）；\n' +
+        '• 交流并网过压保护 / 谐波限值：过压动作阈值 115%pu；网侧 THDu 稳健基线 ≤3.0%（国标上限 5.0%）；\n' +
+        '• 电池模组端子紧固力矩：8.0 ± 0.5 N·m；正常直流接触内阻 DCR ≤0.12 mΩ；极柱温差预警线 ΔT ≤3.0℃；\n' +
+        '• 电芯自放电率与一致性：静置 K 值 ≤0.30 mV/h；满充末端压差 ≤20 mV；定期满充校准周期每 30 天 1 次；\n' +
+        '• 高压直流绝缘阻抗：稳健基线 ≥500 kΩ，安全告警线 50 kΩ，离线摇测复电标准 R60 ≥20 MΩ；\n' +
+        '• 液冷回路保压参数：稳态压力 0.24~0.28 MPa（低压线 0.18 MPa），静态检漏保压 0.35 MPa / 30 min 压降 ≤0.005 MPa。',
+      followups: [
+        { label: '告警处置：PCS 过压跳闸 ALM-PCS-OV-108', value: 'ALM-PCS-OV-108 PCS 交流过压保护跳闸如何处置？', action: 'ask_qa' },
+        { label: '能源知识：什么是电芯微短路 K 值？', value: '电芯微短路 K 值是如何计算和判定的？', action: 'ask_qa' }
+      ]
+    };
+  }
+
+  // 9. 默认通用能源与运维知识引导回复
+  return {
+    answer:
+      `收到您的问题：「${question.trim()}」。\n\n` +
+      '当前处于【知识问答】模式，我可以为您提供以下 5 类储能与运维专业解答：\n' +
+      '1. 能源知识问答：如电芯静置自放电 K 值机理、LFP 平坦 OCV 平台漂移、弱电网 SCR 与无功震荡原理；\n' +
+      '2. 常见问题速查：如模组极柱发热与微短路甄别、SOC 容量跳水原因、IGBT 热阻劣变特征；\n' +
+      '3. 常见操作指引：如 0.1C 满充主动均衡 SOP、1000V 分段摇测规程、液冷补液与 0.35MPa 保压测试；\n' +
+      '4. 告警处置方案：输入告警 ID（如 ALM-PCS-OV-108、ALM-BMS-TD-204、ALM-CELL-MS-316）即可获取三步处置预案；\n' +
+      '5. 参数配置说明：查看 PCS 无功增益 Kp、紧固力矩、绝缘阻值、THDu 等现网稳健基线。\n\n' +
+      '您可以直接点击下方常见话题，或输入具体告警 ID / 设备参数继续提问；若需结合离线录波文件做深度定位，可随时切换至「故障诊断」模式。',
+    followups: [
+      { label: '告警处置：ALM-PCS-OV-108 过压跳闸', value: 'ALM-PCS-OV-108 PCS 交流过压保护跳闸如何处置？', action: 'ask_qa' },
+      { label: '操作指引：0.1C 满充主动均衡步骤', value: '电池簇 SOC 一致性离散时如何执行 0.1C 满充主动均衡校准？', action: 'ask_qa' },
+      { label: '参数配置：全站核心稳健基线对照', value: '储能系统关键保护参数与稳健基线配置有哪些？', action: 'ask_qa' },
+      { label: '常见问题：极柱发热与力矩松动排查', value: '模组极柱温度偏高、温差 ΔT 扩大怎么处理？', action: 'ask_qa' }
+    ]
+  };
+}
+
 function sessionToTask(s: DiagnosisSession): DiagnosisTask {
   return {
     id: s.id,
@@ -628,7 +838,7 @@ function sessionToTask(s: DiagnosisSession): DiagnosisTask {
     targetDevice: s.faultProfile.faultDevice || s.targetDevice,
     scenario: s.scenario,
     model: s.model,
-    status: s.status === '待输入' ? '分析中' : s.status,
+    status: s.status === '待输入' || s.status === '对话中' ? '分析中' : s.status,
     progress: s.progress,
     stageText: s.stageText,
     confidence: s.confidence,
@@ -1198,6 +1408,7 @@ function buildInitialHistoricalSessions(): DiagnosisSession[] {
     return {
       id: item.id,
       title: item.title,
+      featureMode: 'fault_diagnosis',
       stationName: item.stationName,
       targetDevice: item.targetDevice,
       scenario: item.scenario,
@@ -1281,22 +1492,28 @@ function buildInitialHistoricalSessions(): DiagnosisSession[] {
   });
 }
 
-function createFreshSession(seqNum: number): DiagnosisSession {
+function createFreshSession(seqNum: number, initialMode: FeatureMode = 'knowledge_qa'): DiagnosisSession {
   const id = `DIAG-2026-0825-${String(seqNum).padStart(2, '0')}`;
   const t = nowTimeStr();
   return {
     id,
-    title: `新建故障诊断对话 #${seqNum}`,
-    stationName: '待识别局点',
+    title: `新建对话 #${seqNum}`,
+    featureMode: initialMode,
+    stationName: '储能运维知识与诊断工作台',
     targetDevice: '待定界设备',
-    scenario: '待匹配诊断场景',
+    scenario: '多模式 AI 对话工作台',
     model: '电化学机理与多物理场大模型混合分析引擎 V4.2',
-    status: '待输入',
+    status: initialMode === 'fault_diagnosis' ? '待输入' : '对话中',
     workflowStage: 'awaiting_upload',
     logParseProgress: 0,
     logParseSteps: [],
     progress: 0,
-    stageText: '步骤 1：等待上传离线故障日志',
+    stageText:
+      initialMode === 'knowledge_qa'
+        ? '知识问答模式（默认）· 可直接提问能源与运维知识'
+        : initialMode === 'fault_diagnosis'
+        ? '步骤 1：等待上传离线故障日志'
+        : '探索模式 · 敬请期待',
     confidence: 0,
     riskScore: 0,
     rootCause: '',
@@ -1307,14 +1524,20 @@ function createFreshSession(seqNum: number): DiagnosisSession {
     hasReport: false,
     messages: [
       {
-        id: `${id}-welcome`,
+        id: `${id}-mode-intro`,
         role: 'assistant',
         timestamp: t,
-        kind: 'greeting',
+        kind: 'mode_intro',
         content:
-          '已创建新的诊断对话。请先完成【步骤 1：上传离线故障日志】，系统将对日志进行分帧解码与时间窗解析；日志解析完成后，再进入【步骤 2】通过对话引导采集故障现象并确认诊断清单。',
-        showUploadDropzone: true,
-        showFaultCollector: false
+          '您好，欢迎使用储能 AI 对话工作台。首次新建对话为您介绍以下三种工作模式，您可以点击下方卡片或输入框上方特性栏自由切换（当前默认：知识问答）：',
+        showUploadDropzone: initialMode === 'fault_diagnosis',
+        showFaultCollector: false,
+        quickOptions: [
+          { label: '能源知识：电芯微短路 K 值是如何判定的？', value: '电芯微短路 K 值是如何计算和判定的？', action: 'ask_qa' },
+          { label: '告警处置：ALM-PCS-OV-108 过压跳闸怎么处理？', value: 'ALM-PCS-OV-108 PCS 交流过压保护跳闸如何处置？', action: 'ask_qa' },
+          { label: '操作指引：SOC 一致性离散如何做 0.1C 满充校准？', value: '电池簇 SOC 一致性离散时如何执行 0.1C 满充主动均衡校准？', action: 'ask_qa' },
+          { label: '参数说明：全站关键保护阈值与基线有哪些？', value: '储能系统关键保护参数与稳健基线配置有哪些？', action: 'ask_qa' }
+        ]
       }
     ]
   };
@@ -1422,15 +1645,114 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
     setSessions((prev) => prev.map((s) => (s.id === sessionId ? updater(s) : s)));
   };
 
-  // 新建诊断对话
+  // 切换对话特性模式（知识问答 / 故障诊断 / 探索模式）
+  const handleSwitchFeatureMode = (sessionId: string, nextMode: FeatureMode) => {
+    const target = sessions.find((s) => s.id === sessionId);
+    if (!target || target.featureMode === nextMode) return;
+    if (target.workflowStage === 'parsing_log' || target.workflowStage === 'diagnosing') {
+      setToastMessage('当前正在执行分析任务，请等待完成后再切换模式');
+      return;
+    }
+
+    const t = nowTimeStr();
+    const lastMsg = target.messages[target.messages.length - 1];
+
+    updateSession(sessionId, (prev) => {
+      let nextMessages = [...prev.messages];
+      let nextStatus = prev.status;
+      let nextStageText = prev.stageText;
+      let nextTitle = prev.title;
+
+      if (nextMode === 'knowledge_qa') {
+        nextStageText = '知识问答模式 · 可直接输入能源与运维问题';
+        if (nextStatus === '待输入' && !prev.uploadedLog) {
+          nextStatus = '对话中';
+        }
+        if (nextTitle.startsWith('新建故障诊断对话')) {
+          nextTitle = nextTitle.replace('新建故障诊断对话', '新建对话');
+        }
+        if (lastMsg?.kind !== 'mode_intro' && lastMsg?.kind !== 'qa_answer') {
+          nextMessages.push({
+            id: `${sessionId}-qa-switch-${Date.now()}`,
+            role: 'assistant',
+            timestamp: t,
+            kind: 'qa_answer',
+            content:
+              '已切换至【知识问答】模式。您可以直接提问能源知识、常见问题速查、常见操作指引、告警处置方案或参数配置说明：',
+            quickOptions: [
+              { label: '能源知识：电芯微短路 K 值是如何判定的？', value: '电芯微短路 K 值是如何计算和判定的？', action: 'ask_qa' },
+              { label: '告警处置：ALM-PCS-OV-108 过压跳闸怎么处理？', value: 'ALM-PCS-OV-108 PCS 交流过压保护跳闸如何处置？', action: 'ask_qa' },
+              { label: '操作指引：SOC 一致性离散如何做 0.1C 满充校准？', value: '电池簇 SOC 一致性离散时如何执行 0.1C 满充主动均衡校准？', action: 'ask_qa' },
+              { label: '参数说明：全站关键保护阈值与基线有哪些？', value: '储能系统关键保护参数与稳健基线配置有哪些？', action: 'ask_qa' }
+            ]
+          });
+        }
+      } else if (nextMode === 'fault_diagnosis') {
+        if (nextTitle.startsWith('新建对话')) {
+          nextTitle = nextTitle.replace('新建对话', '新建故障诊断对话');
+        }
+        if (!prev.uploadedLog) {
+          nextStatus = '待输入';
+          nextStageText = '步骤 1：等待上传离线故障日志';
+          const alreadyHasActiveDropzone =
+            lastMsg?.kind === 'mode_intro' || (lastMsg?.showUploadDropzone && prev.workflowStage === 'awaiting_upload');
+          if (!alreadyHasActiveDropzone) {
+            nextMessages.push({
+              id: `${sessionId}-diag-switch-${Date.now()}`,
+              role: 'assistant',
+              timestamp: t,
+              kind: 'greeting',
+              content:
+                '已切换至【故障诊断】深度模式。请先完成【步骤 1：上传离线故障日志】，系统将对日志进行分帧解码与时间窗解析；日志解析完成后，再进入【步骤 2】通过对话引导采集故障现象并确认诊断清单。',
+              showUploadDropzone: true,
+              showFaultCollector: false
+            });
+          } else if (lastMsg?.kind === 'mode_intro') {
+            nextMessages = nextMessages.map((m, idx) =>
+              idx === nextMessages.length - 1 ? { ...m, showUploadDropzone: true } : m
+            );
+          }
+        } else {
+          nextStageText =
+            prev.status === '已完成'
+              ? '根因定界完成，最终报告已展示在对话区'
+              : '已回到【故障诊断】模式，可继续完善或查看诊断报告';
+        }
+      } else if (nextMode === 'exploration') {
+        nextStageText = '探索模式 · 敬请期待';
+        if (lastMsg?.kind !== 'exploration_notice') {
+          nextMessages.push({
+            id: `${sessionId}-exp-switch-${Date.now()}`,
+            role: 'assistant',
+            timestamp: t,
+            kind: 'exploration_notice',
+            content: '已选择【探索模式】特性：'
+          });
+        }
+      }
+
+      return {
+        ...prev,
+        featureMode: nextMode,
+        title: nextTitle,
+        status: nextStatus,
+        stageText: nextStageText,
+        messages: nextMessages
+      };
+    });
+
+    setToastMessage(`已切换至「${getFeatureModeLabel(nextMode)}」模式`);
+  };
+
+  // 新建对话（默认进入知识问答并展示三种模式介绍）
   const handleCreateNewConversation = () => {
     const nextSeq = sessions.length;
-    const fresh = createFreshSession(nextSeq);
+    const fresh = createFreshSession(nextSeq, 'knowledge_qa');
     setSessions((prev) => [fresh, ...prev]);
     setActiveSessionId(fresh.id);
     setComposerText('');
     setShowMobileSidebar(false);
-    setToastMessage(`已新建诊断对话 ${fresh.id}`);
+    setToastMessage(`已新建对话 ${fresh.id}（默认模式：知识问答）`);
   };
 
   // 解析本地上传的离线日志
@@ -1524,6 +1846,7 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
 
     updateSession(sessionId, (prev) => ({
       ...prev,
+      featureMode: 'fault_diagnosis',
       uploadedLog: attachment,
       status: '待输入',
       workflowStage: 'parsing_log',
@@ -1939,7 +2262,39 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
       content: rawText
     };
 
-    // 情况 1：任务已完成 -> 基于报告进行追问解答
+    // 情况 0：探索模式 -> 敬请期待提示
+    if (activeSession.featureMode === 'exploration') {
+      setToastMessage('探索模式敬请期待，请先切换至「知识问答」或「故障诊断」');
+      return;
+    }
+
+    // 情况 1：知识问答模式 -> 基本的 Chat 知识问答
+    if (activeSession.featureMode === 'knowledge_qa') {
+      const qaResult = buildKnowledgeQaReply(rawText);
+      const qaReplyMsg: ChatMessage = {
+        id: `${sessionId}-qa-${Date.now() + 1}`,
+        role: 'assistant',
+        timestamp: t,
+        kind: 'qa_answer',
+        content: qaResult.answer,
+        quickOptions: qaResult.followups
+      };
+      updateSession(sessionId, (prev) => ({
+        ...prev,
+        status: prev.status === '已完成' ? '已完成' : '对话中',
+        title:
+          prev.title.startsWith('新建对话') || prev.title.startsWith('新建故障诊断对话')
+            ? rawText.length > 24
+              ? `${rawText.slice(0, 24)}...`
+              : rawText
+            : prev.title,
+        stageText: '知识问答模式 · 对话中',
+        messages: [...prev.messages, userMsg, qaReplyMsg]
+      }));
+      return;
+    }
+
+    // 情况 2：故障诊断任务已完成 -> 基于报告进行追问解答
     if (activeSession.status === '已完成') {
       const replyContent = buildFollowupReply(activeSession, rawText);
       const replyMsg: ChatMessage = {
@@ -2053,6 +2408,43 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
       setToastMessage('已填入参考故障描述至输入框，可直接发送或修改补充');
       return;
     }
+    if (opt.action === 'ask_qa') {
+      if (activeSession.featureMode !== 'knowledge_qa') {
+        handleSwitchFeatureMode(activeSession.id, 'knowledge_qa');
+      }
+      const qaResult = buildKnowledgeQaReply(opt.value);
+      const t = nowTimeStr();
+      const sessionId = activeSession.id;
+      const userMsg: ChatMessage = {
+        id: `${sessionId}-u-${Date.now()}`,
+        role: 'user',
+        timestamp: t,
+        kind: 'text',
+        content: opt.value
+      };
+      const qaReplyMsg: ChatMessage = {
+        id: `${sessionId}-qa-${Date.now() + 1}`,
+        role: 'assistant',
+        timestamp: t,
+        kind: 'qa_answer',
+        content: qaResult.answer,
+        quickOptions: qaResult.followups
+      };
+      updateSession(sessionId, (prev) => ({
+        ...prev,
+        featureMode: 'knowledge_qa',
+        status: prev.status === '已完成' ? '已完成' : '对话中',
+        title:
+          prev.title.startsWith('新建对话') || prev.title.startsWith('新建故障诊断对话')
+            ? opt.value.length > 24
+              ? `${opt.value.slice(0, 24)}...`
+              : opt.value
+            : prev.title,
+        stageText: '知识问答模式 · 对话中',
+        messages: [...prev.messages, userMsg, qaReplyMsg]
+      }));
+      return;
+    }
     handleSendMessage(opt.value);
   };
 
@@ -2117,7 +2509,7 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
             className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-[#334155] hover:bg-[#1e293b] text-white text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0"
           >
             <MessageSquarePlus className="w-3.5 h-3.5" />
-            <span>新建诊断对话</span>
+            <span>新建对话</span>
           </button>
         </div>
       </div>
@@ -2266,6 +2658,10 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                     </div>
 
                     <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[#71717a] truncate">
+                      <span className="font-medium text-[#334155] shrink-0">
+                        {getFeatureModeLabel(s.featureMode)}
+                      </span>
+                      <span aria-hidden="true">·</span>
                       <span className="truncate">{s.faultProfile.alarmId || s.stationName}</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono tabular-nums shrink-0">
@@ -2315,6 +2711,10 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 text-xs text-[#52525b] flex-wrap">
                   <span className="font-mono font-bold text-[#18181b] tabular-nums">{activeSession.id}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-semibold text-[#334155]">
+                    {getFeatureModeLabel(activeSession.featureMode)}
+                  </span>
                   <span aria-hidden="true">·</span>
                   <span className="truncate">{activeSession.stationName}</span>
                   {activeSession.faultProfile.alarmId && (
@@ -2366,7 +2766,18 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
             <div ref={chatScrollRef} className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-5 bg-[#f8fafc]">
               {activeSession.messages.map((msg, msgIdx) => {
                 const isUser = msg.role === 'user';
+                const isLatestUploadDropzone =
+                  activeSession.featureMode === 'fault_diagnosis' &&
+                  activeSession.workflowStage === 'awaiting_upload' &&
+                  !activeSession.uploadedLog &&
+                  msg.showUploadDropzone &&
+                  msgIdx ===
+                    activeSession.messages.reduce(
+                      (lastIdx, m, i) => (m.showUploadDropzone ? i : lastIdx),
+                      -1
+                    );
                 const isLatestFaultCollector =
+                  activeSession.featureMode === 'fault_diagnosis' &&
                   activeSession.workflowStage === 'collecting_slots' &&
                   Boolean(activeSession.uploadedLog) &&
                   msg.showFaultCollector &&
@@ -2445,10 +2856,110 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                         )}
                       </div>
 
-                      {/* 对话内离线日志上传拖拽框（仅在待上传日志阶段显示） */}
-                      {msg.showUploadDropzone &&
-                        activeSession.workflowStage === 'awaiting_upload' &&
-                        !activeSession.uploadedLog && (
+                      {/* 首次新建对话：三种模式介绍与选择卡片 */}
+                      {msg.kind === 'mode_intro' && (
+                        <div className="w-full grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                          {FEATURE_MODE_OPTIONS.map((modeMeta) => {
+                            const isSelected = activeSession.featureMode === modeMeta.id;
+                            return (
+                              <button
+                                key={modeMeta.id}
+                                type="button"
+                                onClick={() => handleSwitchFeatureMode(activeSession.id, modeMeta.id)}
+                                disabled={
+                                  activeSession.workflowStage === 'parsing_log' ||
+                                  activeSession.workflowStage === 'diagnosing'
+                                }
+                                className={`text-left rounded-lg border p-3.5 transition-colors cursor-pointer flex flex-col justify-between gap-2.5 ${
+                                  isSelected
+                                    ? 'border-[#334155] bg-white ring-1 ring-[#334155]/15'
+                                    : 'border-[#e4e4e7] bg-white hover:border-[#94a3b8]'
+                                }`}
+                              >
+                                <div className="space-y-2">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span
+                                        className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 ${
+                                          isSelected
+                                            ? 'bg-[#334155] text-white'
+                                            : 'bg-[#f1f5f9] text-[#334155]'
+                                        }`}
+                                      >
+                                        {modeMeta.id === 'knowledge_qa' ? (
+                                          <BookOpen className="w-3.5 h-3.5" />
+                                        ) : modeMeta.id === 'fault_diagnosis' ? (
+                                          <ShieldCheck className="w-3.5 h-3.5" />
+                                        ) : (
+                                          <Compass className="w-3.5 h-3.5" />
+                                        )}
+                                      </span>
+                                      <span className="text-xs font-bold text-[#18181b] whitespace-nowrap">
+                                        {modeMeta.title}
+                                      </span>
+                                    </div>
+                                    <span className="text-[11px] font-medium text-[#52525b] whitespace-nowrap shrink-0">
+                                      {modeMeta.tagLabel}
+                                    </span>
+                                  </div>
+
+                                  <p className="text-[11px] text-[#52525b] leading-relaxed">
+                                    {modeMeta.description}
+                                  </p>
+                                </div>
+
+                                <div className="pt-2 border-t border-[#f1f5f9] flex items-center justify-between text-[11px]">
+                                  <span className={isSelected ? 'font-bold text-[#334155]' : 'text-[#71717a]'}>
+                                    {isSelected
+                                      ? modeMeta.id === 'exploration'
+                                        ? '当前已选 · 敬请期待'
+                                        : '当前已选'
+                                      : modeMeta.id === 'exploration'
+                                      ? '点击预览（敬请期待）'
+                                      : `切换至${modeMeta.title}`}
+                                  </span>
+                                  {isSelected && <Check className="w-3.5 h-3.5 text-[#334155]" />}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* 探索模式：敬请期待卡片 */}
+                      {msg.kind === 'exploration_notice' && (
+                        <div className="w-full bg-white border border-[#e4e4e7] rounded-lg p-4 space-y-3">
+                          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#e4e4e7]">
+                            <div className="flex items-center gap-2 text-xs font-bold text-[#18181b]">
+                              <Compass className="w-4 h-4 text-[#334155]" />
+                              <span>探索模式 · 敬请期待</span>
+                            </div>
+                            <span className="text-[11px] font-medium text-[#52525b]">探索特性规划中</span>
+                          </div>
+                          <p className="text-xs text-[#52525b] leading-relaxed">
+                            该模式将支持进入 AI 工作台、通过对话框方式自由探索多维度运维指标以及开展交互式运维场景推演。相关能力正在建设完善中，敬请期待。
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => handleSwitchFeatureMode(activeSession.id, 'knowledge_qa')}
+                              className="px-3 py-1.5 rounded-md bg-[#334155] hover:bg-[#1e293b] text-white text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
+                            >
+                              使用知识问答（默认）
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSwitchFeatureMode(activeSession.id, 'fault_diagnosis')}
+                              className="px-3 py-1.5 rounded-md border border-[#e4e4e7] bg-white hover:bg-[#f1f5f9] text-[#18181b] text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
+                            >
+                              进入故障诊断流程
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* 对话内离线日志上传拖拽框（仅在故障诊断模式且待上传日志阶段显示） */}
+                      {isLatestUploadDropzone && (
                           <div className="w-full bg-white border border-[#e4e4e7] rounded-lg p-4 space-y-3">
                             <div className="flex items-center justify-between text-xs">
                               <span className="font-bold text-[#18181b]">步骤 1：上传离线故障日志</span>
@@ -2900,17 +3411,28 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                         );
                       })()}
 
-                      {/* 快捷追问 / 参考输入按钮 */}
+                      {/* 快捷追问 / 问答示例 / 参考输入按钮 */}
                       {msg.quickOptions &&
-                        msg.quickOptions.filter(
-                          (opt) => opt.action !== 'fill_composer' || activeSession.workflowStage === 'guiding_input'
-                        ).length > 0 && (
+                        msg.quickOptions.filter((opt) => {
+                          if (opt.action === 'fill_composer') {
+                            return activeSession.featureMode === 'fault_diagnosis' && activeSession.workflowStage === 'guiding_input';
+                          }
+                          if (opt.action === 'ask_qa') {
+                            return activeSession.featureMode === 'knowledge_qa';
+                          }
+                          return true;
+                        }).length > 0 && (
                           <div className="flex flex-wrap items-center gap-1.5">
                             {msg.quickOptions
-                              .filter(
-                                (opt) =>
-                                  opt.action !== 'fill_composer' || activeSession.workflowStage === 'guiding_input'
-                              )
+                              .filter((opt) => {
+                                if (opt.action === 'fill_composer') {
+                                  return activeSession.featureMode === 'fault_diagnosis' && activeSession.workflowStage === 'guiding_input';
+                                }
+                                if (opt.action === 'ask_qa') {
+                                  return activeSession.featureMode === 'knowledge_qa';
+                                }
+                                return true;
+                              })
                               .map((opt, idx) => (
                                 <button
                                   key={idx}
@@ -2929,35 +3451,79 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
               })}
             </div>
 
-            {/* 底部交互式输入与日志上传栏 */}
+            {/* 底部特性选择、状态引导与交互输入栏 */}
             <div className="border-t border-[#e4e4e7] bg-white px-4 py-3 space-y-2.5 shrink-0">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <span className="font-semibold text-[#18181b]">
-                  {activeSession.workflowStage === 'completed'
-                    ? '诊断报告已展示在上方对话区，可继续追问或派发消缺工单'
-                    : activeSession.workflowStage === 'diagnosing'
-                    ? activeSession.stageText
-                    : activeSession.workflowStage === 'parsing_log'
-                    ? activeSession.stageText
-                    : activeSession.workflowStage === 'awaiting_upload'
-                    ? '步骤 1：请先上传离线故障日志，系统解析完成后将引导您输入故障现象'
-                    : activeSession.workflowStage === 'guiding_input'
-                    ? '步骤 2：请在下方对话框输入故障现象描述（必填：设备类型、故障设备、故障现象描述）'
-                    : activeMissingReq.length > 0
-                    ? `步骤 2：请补全必填项（${activeMissingReq.join('、')}），已填写 ${activeFilledCount}/${TOTAL_GUIDED_FIELDS} 项`
-                    : `步骤 2：必填项已齐备（已填 ${activeFilledCount}/${TOTAL_GUIDED_FIELDS} 项），可补充选填项或确认开始诊断`}
-                </span>
+              {/* 对话特性选择器 + 当前模式提示 */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[11px] font-semibold text-[#52525b] whitespace-nowrap">特性选择：</span>
+                  <div className="inline-flex items-center gap-1 p-1 bg-[#f1f3f5] rounded-md">
+                    {FEATURE_MODE_OPTIONS.map((modeMeta) => {
+                      const isActive = activeSession.featureMode === modeMeta.id;
+                      const isBusy =
+                        activeSession.workflowStage === 'parsing_log' ||
+                        activeSession.workflowStage === 'diagnosing';
+                      return (
+                        <button
+                          key={modeMeta.id}
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleSwitchFeatureMode(activeSession.id, modeMeta.id)}
+                          className={`px-2.5 py-1 rounded text-xs font-medium transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                            isActive
+                              ? 'bg-white text-[#18181b] font-semibold shadow-2xs'
+                              : 'text-[#52525b] hover:text-[#18181b]'
+                          }`}
+                        >
+                          {modeMeta.id === 'knowledge_qa' ? (
+                            <BookOpen className="w-3.5 h-3.5 text-[#334155]" />
+                          ) : modeMeta.id === 'fault_diagnosis' ? (
+                            <ShieldCheck className="w-3.5 h-3.5 text-[#334155]" />
+                          ) : (
+                            <Compass className="w-3.5 h-3.5 text-[#334155]" />
+                          )}
+                          <span>{modeMeta.title}</span>
+                          <span className="text-[10px] text-[#71717a]">{modeMeta.tagLabel}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
-                {activeSession.workflowStage === 'collecting_slots' && activeMissingReq.length === 0 && (
-                  <button
-                    type="button"
-                    onClick={() => handleTriggerDiagnosis(activeSession.id)}
-                    className="px-3 py-1 rounded bg-[#334155] hover:bg-[#1e293b] text-white font-semibold text-xs cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-                  >
-                    <Play className="w-3 h-3 fill-current" />
-                    <span>确认并开始诊断</span>
-                  </button>
-                )}
+                <div className="flex items-center gap-2 text-[11px]">
+                  <span className="font-medium text-[#52525b]">
+                    {activeSession.featureMode === 'knowledge_qa'
+                      ? '知识问答：支持能源知识、常见问题、操作指引、告警处置及参数配置问答'
+                      : activeSession.featureMode === 'exploration'
+                      ? '探索模式：敬请期待（可先切换至知识问答或故障诊断）'
+                      : activeSession.workflowStage === 'completed'
+                      ? '诊断报告已展示在上方对话区，可继续追问或派发消缺工单'
+                      : activeSession.workflowStage === 'diagnosing'
+                      ? activeSession.stageText
+                      : activeSession.workflowStage === 'parsing_log'
+                      ? activeSession.stageText
+                      : activeSession.workflowStage === 'awaiting_upload'
+                      ? '步骤 1：请先上传离线故障日志，解析完成后引导输入故障现象'
+                      : activeSession.workflowStage === 'guiding_input'
+                      ? '步骤 2：请在下方输入故障现象描述（必填：设备类型、故障设备、故障现象描述）'
+                      : activeMissingReq.length > 0
+                      ? `步骤 2：请补全必填项（${activeMissingReq.join('、')}），已填写 ${activeFilledCount}/${TOTAL_GUIDED_FIELDS} 项`
+                      : `步骤 2：必填项已齐备（已填 ${activeFilledCount}/${TOTAL_GUIDED_FIELDS} 项），可确认开始诊断`}
+                  </span>
+
+                  {activeSession.featureMode === 'fault_diagnosis' &&
+                    activeSession.workflowStage === 'collecting_slots' &&
+                    activeMissingReq.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleTriggerDiagnosis(activeSession.id)}
+                        className="px-3 py-1 rounded bg-[#334155] hover:bg-[#1e293b] text-white font-semibold text-xs cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                      >
+                        <Play className="w-3 h-3 fill-current" />
+                        <span>确认并开始诊断</span>
+                      </button>
+                    )}
+                </div>
               </div>
 
               <div className="flex items-end gap-2">
@@ -2969,16 +3535,18 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                   onChange={handleFileInputChange}
                 />
 
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={activeSession.status === '分析中' || activeSession.workflowStage === 'parsing_log'}
-                  title="上传离线日志"
-                  className="h-10 px-3 rounded-md border border-[#e4e4e7] bg-[#fafafa] hover:bg-[#f1f5f9] disabled:opacity-50 text-[#334155] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-                >
-                  <Paperclip className="w-4 h-4" />
-                  <span className="hidden sm:inline">上传日志</span>
-                </button>
+                {activeSession.featureMode === 'fault_diagnosis' && (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={activeSession.status === '分析中' || activeSession.workflowStage === 'parsing_log'}
+                    title="上传离线日志"
+                    className="h-10 px-3 rounded-md border border-[#e4e4e7] bg-[#fafafa] hover:bg-[#f1f5f9] disabled:opacity-50 text-[#334155] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    <Paperclip className="w-4 h-4" />
+                    <span className="hidden sm:inline">上传日志</span>
+                  </button>
+                )}
 
                 <textarea
                   value={composerText}
@@ -2989,22 +3557,31 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                       handleSendMessage();
                     }
                   }}
-                  disabled={activeSession.status === '分析中' || activeSession.workflowStage === 'parsing_log'}
+                  disabled={
+                    activeSession.featureMode === 'exploration' ||
+                    activeSession.status === '分析中' ||
+                    activeSession.workflowStage === 'parsing_log'
+                  }
                   rows={2}
                   placeholder={
-                    activeSession.workflowStage === 'parsing_log'
+                    activeSession.featureMode === 'exploration'
+                      ? '探索模式敬请期待，请切换至「知识问答」或「故障诊断」模式...'
+                      : activeSession.featureMode === 'knowledge_qa'
+                      ? '请输入能源知识、常见问题、操作指引、告警 ID（如 ALM-PCS-OV-108）或参数配置问题（Enter 发送）...'
+                      : activeSession.workflowStage === 'parsing_log'
                       ? '步骤 1 离线故障日志正在解析中，解析完成后可输入故障现象描述...'
                       : activeSession.status === '已完成'
                       ? '可继续追问本次诊断结论、排除逻辑或现场处置细节（Enter 发送）...'
                       : '请描述设备类型、故障设备、故障发生时间、具体现象、组件型号、告警ID、故障发生时设备状态及指标（Enter 发送）...'
                   }
-                  className="flex-1 px-3 py-2 text-xs bg-[#fafafa] border border-[#e4e4e7] rounded-md text-[#18181b] placeholder:text-[#a1a1aa] focus:bg-white focus:border-[#334155] focus:outline-none resize-none leading-relaxed"
+                  className="flex-1 px-3 py-2 text-xs bg-[#fafafa] border border-[#e4e4e7] rounded-md text-[#18181b] placeholder:text-[#a1a1aa] focus:bg-white focus:border-[#334155] focus:outline-none resize-none leading-relaxed disabled:opacity-60"
                 />
 
                 <button
                   type="button"
                   onClick={() => handleSendMessage()}
                   disabled={
+                    activeSession.featureMode === 'exploration' ||
                     activeSession.status === '分析中' ||
                     activeSession.workflowStage === 'parsing_log' ||
                     !composerText.trim()

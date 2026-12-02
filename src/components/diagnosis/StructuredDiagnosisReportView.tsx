@@ -297,9 +297,9 @@ export const StructuredDiagnosisReportView: React.FC<StructuredDiagnosisReportVi
             </svg>
           </div>
 
-          {/* 定界证据（纵向排列：配置 / 日志 / 性能） */}
+          {/* 定界证据（纵向排列：配置 / 告警列表 / 日志 / 性能） */}
           <h3 className="mt-5 mb-2.5 text-[14px] font-bold text-[#18181b]">
-            定界证据（纵向排列：配置 / 日志 / 性能）
+            定界证据（纵向排列：配置 / 告警列表 / 日志 / 性能）
           </h3>
           <div className="flex flex-col gap-3.5 mt-2.5">
             {/* 证据 1：配置参数核对表 */}
@@ -353,10 +353,79 @@ export const StructuredDiagnosisReportView: React.FC<StructuredDiagnosisReportVi
               </div>
             </div>
 
-            {/* 证据 2：带时间戳的关键操作与告警日志 */}
+            {/* 证据 2：关联告警列表 */}
             <div className="border border-[#e4e4e7] rounded-[8px] px-4 py-3.5 bg-white">
               <div className="text-[13.5px] font-bold text-[#18181b] mb-2.5 pb-1.5 border-b border-[#e4e4e7]">
-                证据 2：带时间戳的关键操作与告警日志
+                证据 2：关联告警列表
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-[13px]">
+                  <thead>
+                    <tr>
+                      <th className="border border-[#e4e4e7] px-2.5 py-2 text-left bg-[#f1f3f5] font-bold text-[#18181b] whitespace-nowrap">
+                        告警 ID
+                      </th>
+                      <th className="border border-[#e4e4e7] px-2.5 py-2 text-left bg-[#f1f3f5] font-bold text-[#18181b]">
+                        告警名称
+                      </th>
+                      <th className="border border-[#e4e4e7] px-2.5 py-2 text-left bg-[#f1f3f5] font-bold text-[#18181b] whitespace-nowrap">
+                        告警级别
+                      </th>
+                      <th className="border border-[#e4e4e7] px-2.5 py-2 text-left bg-[#f1f3f5] font-bold text-[#18181b]">
+                        触发设备
+                      </th>
+                      <th className="border border-[#e4e4e7] px-2.5 py-2 text-left bg-[#f1f3f5] font-bold text-[#18181b] whitespace-nowrap">
+                        发生时间
+                      </th>
+                      <th className="border border-[#e4e4e7] px-2.5 py-2 text-left bg-[#f1f3f5] font-bold text-[#18181b]">
+                        处理状态
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.alarmList.map((alarm, idx) => (
+                      <tr key={idx}>
+                        <td className="border border-[#e4e4e7] px-2.5 py-2 whitespace-nowrap">
+                          <code className="font-mono tabular-nums text-[12.5px] bg-[#f1f3f5] px-1.5 py-0.5 rounded text-[#18181b]">
+                            {alarm.alarmId}
+                          </code>
+                        </td>
+                        <td className="border border-[#e4e4e7] px-2.5 py-2 text-[#18181b]">{alarm.alarmName}</td>
+                        <td
+                          className={`border border-[#e4e4e7] px-2.5 py-2 whitespace-nowrap ${
+                            alarm.severity === '严重'
+                              ? 'text-[#b91c1c] font-bold'
+                              : alarm.severity === '重要'
+                              ? 'text-[#b45309] font-semibold'
+                              : 'text-[#52525b]'
+                          }`}
+                        >
+                          {alarm.severity}
+                        </td>
+                        <td className="border border-[#e4e4e7] px-2.5 py-2 text-[#18181b]">{alarm.sourceDevice}</td>
+                        <td className="border border-[#e4e4e7] px-2.5 py-2 whitespace-nowrap">
+                          <code className="font-mono tabular-nums text-[12.5px] bg-[#f1f3f5] px-1.5 py-0.5 rounded text-[#18181b]">
+                            {alarm.occurredAt}
+                          </code>
+                        </td>
+                        <td
+                          className={`border border-[#e4e4e7] px-2.5 py-2 ${
+                            alarm.isRootTrigger ? 'text-[#b91c1c] font-bold' : 'text-[#18181b]'
+                          }`}
+                        >
+                          {alarm.status}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* 证据 3：带时间戳的关键操作与告警日志 */}
+            <div className="border border-[#e4e4e7] rounded-[8px] px-4 py-3.5 bg-white">
+              <div className="text-[13.5px] font-bold text-[#18181b] mb-2.5 pb-1.5 border-b border-[#e4e4e7]">
+                证据 3：带时间戳的关键操作与告警日志
               </div>
               <div className="bg-[#fafafa] border border-[#e4e4e7] rounded-[6px] px-3 py-2.5 font-mono text-[12px] leading-[1.65] overflow-x-auto">
                 {report.logs.map((l, idx) => (
@@ -370,7 +439,7 @@ export const StructuredDiagnosisReportView: React.FC<StructuredDiagnosisReportVi
               </div>
             </div>
 
-            {/* 证据 3：性能指标时序曲线图 */}
+            {/* 证据 4：性能指标时序曲线图 */}
             <div className="border border-[#e4e4e7] rounded-[8px] px-4 py-3.5 bg-white overflow-x-auto">
               <div className="text-[13.5px] font-bold text-[#18181b] mb-2.5 pb-1.5 border-b border-[#e4e4e7]">
                 {report.perfChart.title}
