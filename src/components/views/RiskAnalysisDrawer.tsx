@@ -52,6 +52,11 @@ import {
   ThumbsDown,
   BookmarkPlus
 } from 'lucide-react';
+import { StructuredDiagnosisReportView } from '../diagnosis/StructuredDiagnosisReportView';
+import {
+  buildAiTaskInputFromRisk,
+  buildDiagnosisReportContentFromRisk
+} from '../../utils/diagnosisReportBuilder';
 
 interface RiskAnalysisDrawerProps {
   risk: RiskItem | null;
@@ -366,9 +371,8 @@ export const RiskAnalysisDrawer: React.FC<RiskAnalysisDrawerProps> = ({
   // 'troubleshoot' (排查与标准处理方案 - 默认首选！)
   // 'cases' (相似案例借鉴)
   // 'diagnosis' (AI 故障机理诊断 - 任务配置/日志上传/推演/结果)
-  // 'telemetry' (风险特征与时序证据)
   // 'process' (研判处置与转工单)
-  const [mainTab, setMainTab] = useState<'troubleshoot' | 'cases' | 'diagnosis' | 'telemetry' | 'process'>('troubleshoot');
+  const [mainTab, setMainTab] = useState<'troubleshoot' | 'cases' | 'diagnosis' | 'process'>('troubleshoot');
 
   // AI 诊断是否有结果状态：默认不会有诊断结果 (hasDiagnosed = false)
   const [hasDiagnosed, setHasDiagnosed] = useState<boolean>(false);
@@ -495,7 +499,7 @@ export const RiskAnalysisDrawer: React.FC<RiskAnalysisDrawerProps> = ({
         confidence: risk.confidence || 96.5,
         riskScore: risk.riskScore || 90,
         duration: '1.4 秒',
-        rootCause: `${targetDevice} 采样回路与极柱连接接触内阻突增 +32.4%，放电焦耳热温升超标（ΔT=9.4℃），符合螺栓力矩衰减特征`,
+        rootCause: buildAiTaskInputFromRisk(risk).rootCause,
         symptomDesc: risk.symptomDetail || risk.title
       });
       setUploadedLog({
@@ -512,6 +516,16 @@ export const RiskAnalysisDrawer: React.FC<RiskAnalysisDrawerProps> = ({
   if (!risk) return null;
 
   const isConverted = risk.status === '已转工单';
+  const aiTaskInput = buildAiTaskInputFromRisk(risk, {
+    ...diagTask,
+    logFileName: uploadedLog.name,
+    logFileSize: uploadedLog.size
+  });
+  const structuredReport = buildDiagnosisReportContentFromRisk(risk, {
+    ...diagTask,
+    logFileName: uploadedLog.name,
+    logFileSize: uploadedLog.size
+  });
 
   // 预设典型故障日志
   const presetLogs = [
@@ -628,7 +642,7 @@ export const RiskAnalysisDrawer: React.FC<RiskAnalysisDrawerProps> = ({
 
   // 5. 一键采纳【AI 深度诊断结论】转为工单
   const handleAdoptAiDiagAndConvertToTicket = () => {
-    const text = `【采纳 AI 故障机理诊断结论 (置信度 97.8%)】\n根因定位：${diagTask.rootCause}\n消缺处置策略：\n1. 现场断开直流隔离开关，执行验电与安全放电；\n2. 使用数显扭矩扳手重新校准端子紧固力矩至 10.0 N·m；\n3. 启动红外热像仪在 0.5C 充放电工况下复测极柱温升（目标 ΔT < 2.5℃）；\n4. 下发 BMS 在线主动均衡标定指令。`;
+    const text = `【采纳 AI 故障机理诊断结论 (${structuredReport.confidenceLabel})】\n根因定位：${structuredReport.rootCauseConclusion}\n消缺处置策略：\n${structuredReport.remediation.suggestedTicketAction}`;
     setHandleNote(text);
     onConvertToTicket?.(risk, text);
     setShowFullReportModal(false);
@@ -702,13 +716,13 @@ export const RiskAnalysisDrawer: React.FC<RiskAnalysisDrawerProps> = ({
     setNewCaseData({
       title: `【${risk.stationName}】${risk.title.replace(/【.*?】/, '')} 深度诊断消缺案例`,
       stationName: risk.stationName,
-      deviceType: `${risk.stationId}-Rack-01 (电芯极柱连接模组)`,
-      reportedSymptom: risk.symptomDetail || '单体极柱接触内阻偏离基线，大电流充放电时温升 ΔT 持续发散 (8.5℃)。',
-      actualRootCause: diagTask.rootCause || '微秒级高频阻抗逆变判定极柱连接螺栓预紧力衰减，导致接触电阻增大(+32.4%)，引发局部 28.5W 焦耳发热。',
-      resolutionAction: '使用数显扭矩扳手重新校准紧固至 10.0±0.5 N·m，清理极柱氧化层并均匀涂抹高导电防氧化紫铜硅脂。',
-      preventionTip: '每季度红外热像巡检对比充放电温差，并在检修期按标准力矩复核关键螺栓接触压紧力。',
+      deviceType: `${risk.stationId}-Rack-01 (${structuredReport.componentName})`,
+      reportedSymptom: structuredReport.faultPhenomenon,
+      actualRootCause: structuredReport.rootCauseConclusion,
+      resolutionAction: structuredReport.remediation.recoveryAction,
+      preventionTip: structuredReport.remediation.upgradeOrVerify,
       isPublic: true,
-      tags: 'AI诊断沉淀, 接触内阻, 极柱过热, 标准SOP'
+      tags: `AI诊断沉淀, ${risk.category}, 标准SOP`
     });
     setShowSaveAsCaseModal(true);
   };
@@ -796,7 +810,7 @@ export const RiskAnalysisDrawer: React.FC<RiskAnalysisDrawerProps> = ({
             </div>
           </div>
 
-          {/* 选项卡导航栏 (工作台风险分析：标准方案、相似案例、故障诊断、特征证据、流转处置) */}
+          {/* 选项卡导航栏 (工作台风险分析：标准方案、相似案例、故障诊断、流转处置) */}
           <div className="px-5 border-b border-[#E8E8E8] bg-white flex items-center justify-between shrink-0 overflow-x-auto">
             <div className="flex items-center gap-1">
               
@@ -862,20 +876,6 @@ export const RiskAnalysisDrawer: React.FC<RiskAnalysisDrawerProps> = ({
                     待推演
                   </span>
                 )}
-              </button>
-
-              {/* TAB 4: 风险特征与时序证据 */}
-              <button
-                type="button"
-                onClick={() => setMainTab('telemetry')}
-                className={`py-3 px-3.5 text-xs font-semibold border-b-2 transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
-                  mainTab === 'telemetry'
-                    ? 'border-[#1890FF] text-[#1890FF] bg-blue-50/40'
-                    : 'border-transparent text-[#595959] hover:text-[#262626]'
-                }`}
-              >
-                <Activity className="w-4 h-4 text-[#1890FF]" />
-                <span>特征与证据链</span>
               </button>
 
               {/* TAB 5: 研判流转与转工单 */}
@@ -1676,185 +1676,118 @@ export const RiskAnalysisDrawer: React.FC<RiskAnalysisDrawerProps> = ({
                 )}
 
                 {/* ------------------------------------------------------------ */}
-                {/* 诊断子 TAB 4: 诊断结论详情与物理场特征矩阵 */}
+                {/* 诊断子 TAB 4: 诊断结论与证据链（标准化现网离线诊断报告版式） */}
                 {/* ------------------------------------------------------------ */}
                 {diagSubTab === 'result' && (
-                  <div className="space-y-4">
-                    {!hasDiagnosed ? (
-                      /* 未推演时的空状态引导 */
-                      <div className="bg-white rounded-lg border border-[#E8E8E8] p-8 text-center space-y-3 shadow-xs">
-                        <div className="w-12 h-12 rounded-full bg-purple-50 text-[#722ED1] flex items-center justify-center mx-auto">
-                          <BrainCircuit className="w-6 h-6" />
+                  <div className="space-y-3.5">
+                    {/* 顶部操作与评价条 */}
+                    <div className="bg-white rounded-lg border border-[#e4e4e7] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {!hasDiagnosed && (
+                          <button
+                            type="button"
+                            onClick={handleRunDiagnosisSimulation}
+                            className="px-2.5 py-1 bg-[#f1f3f5] hover:bg-[#e4e4e7] text-[#334155] rounded text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                          >
+                            <Play className="w-3 h-3 fill-current" />
+                            <span>重新仿真校核</span>
+                          </button>
+                        )}
+                        <span className="text-xs font-semibold text-[#18181b]">
+                          诊断结论与证据链
+                        </span>
+                        {diagFeedback === 'up' && (
+                          <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-[#E6FFFB] text-[#08979C] border border-[#87E8DE] flex items-center gap-1">
+                            <ThumbsUp className="w-3 h-3 text-[#13C2C2]" />
+                            已核实有效并采纳
+                          </span>
+                        )}
+                        {diagFeedback === 'down' && (
+                          <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-[#FFF2E8] text-[#D4380D] border border-[#FFBB96] flex items-center gap-1">
+                            <ThumbsDown className="w-3 h-3 text-[#FA541C]" />
+                            已反馈存在误判/偏差
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {/* 诊断结论有效性评价控件 */}
+                        <div className="flex items-center bg-[#FAFAFA] rounded border border-[#D9D9D9] p-0.5">
+                          <button
+                            type="button"
+                            title="反馈：诊断结果准确无误，机理判据详实"
+                            onClick={() => handleToggleDiagFeedback('up')}
+                            className={`px-2 py-1 rounded text-xs flex items-center gap-1 cursor-pointer transition-colors ${
+                              diagFeedback === 'up'
+                                ? 'bg-[#52C41A] text-white font-bold'
+                                : 'text-[#595959] hover:bg-gray-100 hover:text-[#52C41A]'
+                            }`}
+                          >
+                            <ThumbsUp className="w-3.5 h-3.5" />
+                            <span>{diagFeedback === 'up' ? '诊断准确' : '赞结果'}</span>
+                          </button>
+                          <div className="w-px h-3.5 bg-[#E8E8E8] mx-0.5" />
+                          <button
+                            type="button"
+                            title="反馈：诊断结果存在偏差或误判，需要修正"
+                            onClick={() => handleToggleDiagFeedback('down')}
+                            className={`px-2 py-1 rounded text-xs flex items-center gap-1 cursor-pointer transition-colors ${
+                              diagFeedback === 'down'
+                                ? 'bg-[#F5222D] text-white font-bold'
+                                : 'text-[#595959] hover:bg-gray-100 hover:text-[#F5222D]'
+                            }`}
+                          >
+                            <ThumbsDown className="w-3.5 h-3.5" />
+                            <span>{diagFeedback === 'down' ? '结论有误' : '踩结果'}</span>
+                          </button>
                         </div>
-                        <div>
-                          <h4 className="text-sm font-bold text-[#1F1F1F]">当前尚未启动 AI 故障机理深度推演</h4>
-                          <p className="text-xs text-[#8C8C8C] max-w-md mx-auto mt-1">
-                            请在配置诊断任务并载入故障录波日志后，点击「启动推演」以生成多物理场阻抗计算与根因证据链。
-                          </p>
-                        </div>
+
                         <button
                           type="button"
-                          onClick={handleRunDiagnosisSimulation}
-                          className="px-4 py-2 bg-[#722ED1] hover:bg-[#531DAB] text-white rounded text-xs font-bold transition-colors inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                          onClick={handleOpenSaveAsCaseModal}
+                          className="px-3 py-1.5 bg-white border border-[#e4e4e7] hover:bg-[#f1f3f5] text-[#18181b] rounded text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
                         >
-                          <Play className="w-3.5 h-3.5 fill-current" />
-                          <span>立即启动 AI 仿真推演</span>
+                          <BookmarkPlus className="w-3.5 h-3.5 text-[#334155]" />
+                          <span>一键转为案例</span>
                         </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowFullReportModal(true)}
+                          className="px-3 py-1.5 bg-white border border-[#e4e4e7] hover:bg-[#f1f3f5] text-[#18181b] rounded text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-[#334155]" />
+                          <span>全屏查看报告</span>
+                        </button>
+
+                        {!isConverted && (
+                          <button
+                            type="button"
+                            onClick={handleAdoptAiDiagAndConvertToTicket}
+                            className="px-3 py-1.5 bg-[#334155] hover:bg-[#1e293b] text-white rounded text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
+                          >
+                            <PlusCircle className="w-3.5 h-3.5" />
+                            <span>采纳诊断转工单</span>
+                          </button>
+                        )}
                       </div>
-                    ) : (
-                      /* 已推演完成的丰富物理场诊断报告 */
-                      <div className="space-y-4">
-                        
-                        {/* 核心诊断结论卡片 */}
-                        <div className="bg-white rounded-lg border border-[#D3ADF7] p-4.5 space-y-3.5 shadow-xs relative overflow-hidden">
-                          <div className="flex items-start justify-between gap-3 flex-wrap sm:flex-nowrap">
-                            <div className="space-y-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-[#722ED1] text-white flex items-center gap-1">
-                                  <Sparkles className="w-3.5 h-3.5" />
-                                  AI 物理机理诊断结论
-                                </span>
-                                <span className="text-xs text-[#52C41A] font-bold font-mono">
-                                  综合置信度 {diagTask.confidence}%
-                                </span>
+                    </div>
 
-                                {/* 诊断结果反馈状态指示 */}
-                                {diagFeedback === 'up' && (
-                                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-[#E6FFFB] text-[#08979C] border border-[#87E8DE] flex items-center gap-1">
-                                    <ThumbsUp className="w-3 h-3 text-[#13C2C2]" />
-                                    已核实有效并采纳
-                                  </span>
-                                )}
-                                {diagFeedback === 'down' && (
-                                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-[#FFF2E8] text-[#D4380D] border border-[#FFBB96] flex items-center gap-1">
-                                    <ThumbsDown className="w-3 h-3 text-[#FA541C]" />
-                                    已反馈存在误判/偏差
-                                  </span>
-                                )}
-                              </div>
-                              <h4 className="text-sm font-bold text-[#1F1F1F] leading-snug pt-1">
-                                根因定位：{diagTask.rootCause}
-                              </h4>
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                              {/* 诊断结论有效性评价控件 */}
-                              <div className="flex items-center bg-[#FAFAFA] rounded border border-[#D9D9D9] p-0.5 shadow-2xs">
-                                <button
-                                  type="button"
-                                  title="反馈：诊断结果准确无误，机理判据详实"
-                                  onClick={() => handleToggleDiagFeedback('up')}
-                                  className={`px-2 py-1 rounded text-xs flex items-center gap-1 cursor-pointer transition-colors ${
-                                    diagFeedback === 'up'
-                                      ? 'bg-[#52C41A] text-white font-bold'
-                                      : 'text-[#595959] hover:bg-gray-100 hover:text-[#52C41A]'
-                                  }`}
-                                >
-                                  <ThumbsUp className="w-3.5 h-3.5" />
-                                  <span>{diagFeedback === 'up' ? '诊断准确' : '赞结果'}</span>
-                                </button>
-                                <div className="w-px h-3.5 bg-[#E8E8E8] mx-0.5" />
-                                <button
-                                  type="button"
-                                  title="反馈：诊断结果存在偏差或误判，需要修正"
-                                  onClick={() => handleToggleDiagFeedback('down')}
-                                  className={`px-2 py-1 rounded text-xs flex items-center gap-1 cursor-pointer transition-colors ${
-                                    diagFeedback === 'down'
-                                      ? 'bg-[#F5222D] text-white font-bold'
-                                      : 'text-[#595959] hover:bg-gray-100 hover:text-[#F5222D]'
-                                  }`}
-                                >
-                                  <ThumbsDown className="w-3.5 h-3.5" />
-                                  <span>{diagFeedback === 'down' ? '结论有误' : '踩结果'}</span>
-                                </button>
-                              </div>
-
-                              {/* 一键转为知识库案例按钮 */}
-                              <button
-                                type="button"
-                                onClick={handleOpenSaveAsCaseModal}
-                                className="px-3 py-1.5 bg-[#E6F7FF] border border-[#91D5FF] hover:bg-[#1890FF] text-[#0050B3] hover:text-white rounded text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer shadow-2xs"
-                              >
-                                <BookmarkPlus className="w-3.5 h-3.5" />
-                                <span>一键转为案例</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => setShowFullReportModal(true)}
-                                className="px-3 py-1.5 bg-white border border-[#722ED1] text-[#722ED1] hover:bg-purple-50 rounded text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                                <span>完整诊断报告</span>
-                              </button>
-                              
-                              {!isConverted && (
-                                <button
-                                  type="button"
-                                  onClick={handleAdoptAiDiagAndConvertToTicket}
-                                  className="px-3 py-1.5 bg-[#722ED1] hover:bg-[#531DAB] text-white rounded text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer shadow-xs"
-                                >
-                                  <PlusCircle className="w-3.5 h-3.5" />
-                                  <span>采纳诊断转工单</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* 诊断评价详细附注提示 */}
-                          {diagFeedbackNote && (
-                            <div className="text-xs px-3 py-1.5 bg-purple-50/60 rounded border border-purple-200 text-[#722ED1] flex items-center gap-1.5">
-                              <span className="font-semibold">诊断复核附注：</span>
-                              <span>{diagFeedbackNote}</span>
-                            </div>
-                          )}
-
-                          {/* 物理场量化特征矩阵 */}
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
-                            <div className="p-2.5 bg-[#FAFAFA] rounded border border-[#E8E8E8]">
-                              <span className="text-[11px] text-[#8C8C8C] block">接触内阻实测估算</span>
-                              <span className="text-xs font-bold text-[#F5222D] font-mono">0.38 mΩ (+32.4%)</span>
-                              <span className="text-[10px] text-[#8C8C8C] block">标准基线: ≤0.25 mΩ</span>
-                            </div>
-                            <div className="p-2.5 bg-[#FAFAFA] rounded border border-[#E8E8E8]">
-                              <span className="text-[11px] text-[#8C8C8C] block">极柱实测温差 ΔT</span>
-                              <span className="text-xs font-bold text-[#FA8C16] font-mono">9.4 ℃</span>
-                              <span className="text-[10px] text-[#8C8C8C] block">正常容限: ≤3.0 ℃</span>
-                            </div>
-                            <div className="p-2.5 bg-[#FAFAFA] rounded border border-[#E8E8E8]">
-                              <span className="text-[11px] text-[#8C8C8C] block">紧固力矩评估</span>
-                              <span className="text-xs font-bold text-[#F5222D] font-mono">4.2 N·m</span>
-                              <span className="text-[10px] text-[#8C8C8C] block">出厂标准: 10.0±0.5 N·m</span>
-                            </div>
-                            <div className="p-2.5 bg-[#FAFAFA] rounded border border-[#E8E8E8]">
-                              <span className="text-[11px] text-[#8C8C8C] block">演化劣化趋势</span>
-                              <span className="text-xs font-bold text-[#D46B08]">急剧恶化 (指数型)</span>
-                              <span className="text-[10px] text-[#8C8C8C] block">剩余安全窗口: 48 小时</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* 诊断机理建议策略 */}
-                        <div className="bg-white rounded-lg border border-[#E8E8E8] p-4 space-y-2.5 shadow-xs">
-                          <span className="font-bold text-xs text-[#1F1F1F] block">AI 推荐的现场消缺闭环动作：</span>
-                          <div className="space-y-1.5 text-xs text-[#595959]">
-                            <div className="flex items-start gap-2">
-                              <span className="w-4 h-4 rounded-full bg-purple-100 text-[#722ED1] text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">1</span>
-                              <span>使用数显扭矩扳手对预警极柱螺栓按 10.0 N·m 重新紧固，清除端子氧化层并涂布极薄层导电膏。</span>
-                            </div>
-                            <div className="flex items-start gap-2">
-                              <span className="w-4 h-4 rounded-full bg-purple-100 text-[#722ED1] text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">2</span>
-                              <span>在 0.5C 充放电工况下使用红外热像仪连续点温复测 30 分钟，确认温升 ΔT 回落至 2.5℃ 以内。</span>
-                            </div>
-                            <div className="flex items-start gap-2">
-                              <span className="w-4 h-4 rounded-full bg-purple-100 text-[#722ED1] text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">3</span>
-                              <span>下发平台 BMS 主动均衡与容量重标定指令，消除单体极化压差。</span>
-                            </div>
-                          </div>
-                        </div>
-
+                    {diagFeedbackNote && (
+                      <div className="text-xs px-3 py-1.5 bg-[#fafafa] rounded border border-[#e4e4e7] text-[#334155] flex items-center gap-1.5">
+                        <span className="font-semibold">诊断复核附注：</span>
+                        <span>{diagFeedbackNote}</span>
                       </div>
                     )}
+
+                    {/* 标准现网诊断报告格式：基本信息、根因传播链泳道、配置/日志/性能证据链、现场处置 */}
+                    <StructuredDiagnosisReportView
+                      taskInput={aiTaskInput}
+                      report={structuredReport}
+                      compact={true}
+                      showExportActions={true}
+                      onNotify={(msg) => setStatusMessage(msg)}
+                    />
                   </div>
                 )}
 
@@ -1862,84 +1795,7 @@ export const RiskAnalysisDrawer: React.FC<RiskAnalysisDrawerProps> = ({
             )}
 
             {/* ============================================================== */}
-            {/* TAB 4: 风险特征与时序证据 */}
-            {/* ============================================================== */}
-            {mainTab === 'telemetry' && (
-              <div className="space-y-4">
-                <div className="bg-white rounded-lg border border-[#E8E8E8] p-4.5 space-y-3.5 shadow-xs">
-                  <div className="flex items-center justify-between pb-2 border-b border-[#F0F0F0]">
-                    <div className="flex items-center gap-2">
-                      <Activity className="w-4 h-4 text-[#1890FF]" />
-                      <span className="font-bold text-xs text-[#1F1F1F]">主动运维平台 · 时序量化证据链</span>
-                    </div>
-                    <span className="text-[11px] text-[#8C8C8C]">
-                      微秒级遥测与特征工程
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-3 bg-[#FAFAFA] rounded-md border border-[#E8E8E8] text-xs">
-                    <div>
-                      <span className="text-[#8C8C8C] block text-[11px]">关联电站</span>
-                      <span className="font-medium text-[#1F1F1F]">{risk.stationName}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#8C8C8C] block text-[11px]">所属区域</span>
-                      <span className="text-[#595959]">{risk.region}区域</span>
-                    </div>
-                    <div>
-                      <span className="text-[#8C8C8C] block text-[11px]">风险分类</span>
-                      <span className="font-medium text-[#1F1F1F]">{risk.category}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#8C8C8C] block text-[11px]">算法置信度</span>
-                      <span className="font-medium text-[#722ED1]">{risk.confidence ?? 95}%</span>
-                    </div>
-                    <div>
-                      <span className="text-[#8C8C8C] block text-[11px]">发现时间</span>
-                      <span className="text-[#595959]">{risk.discoveredAt}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#8C8C8C] block text-[11px]">区域责任人</span>
-                      <span className="font-medium text-[#1890FF]">{risk.assignee}</span>
-                    </div>
-                  </div>
-
-                  {risk.evidence && (
-                    <div className="p-3 bg-[#FFFBE6]/60 rounded-md border border-[#FFE58F] space-y-2">
-                      <span className="text-xs font-bold text-[#D48806] block">越限指标与时序偏离度</span>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                        <div>
-                          <span className="text-[#8C8C8C] block text-[11px]">监测指标</span>
-                          <span className="font-medium text-[#262626]">{risk.evidence.metric}</span>
-                        </div>
-                        <div>
-                          <span className="text-[#8C8C8C] block text-[11px]">当前实测值</span>
-                          <span className="font-bold text-[#F5222D] font-mono">{risk.evidence.value}</span>
-                        </div>
-                        <div>
-                          <span className="text-[#8C8C8C] block text-[11px]">正常基线阈值</span>
-                          <span className="font-mono text-[#595959]">{risk.evidence.threshold}</span>
-                        </div>
-                        <div>
-                          <span className="text-[#8C8C8C] block text-[11px]">时序偏离趋势</span>
-                          <span className="font-medium text-[#FA8C16]">{risk.evidence.trend}</span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="space-y-1.5">
-                    <span className="text-xs font-bold text-[#1F1F1F] block">物理成因与机理分析：</span>
-                    <p className="text-xs text-[#595959] leading-relaxed bg-[#FAFAFA] p-3 rounded border border-[#E8E8E8]">
-                      {risk.symptomDetail}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* ============================================================== */}
-            {/* TAB 5: 研判流转与转工单 */}
+            {/* TAB 4: 研判流转与转工单 */}
             {/* ============================================================== */}
             {mainTab === 'process' && (
               <div className="space-y-4">
@@ -2160,85 +2016,38 @@ export const RiskAnalysisDrawer: React.FC<RiskAnalysisDrawerProps> = ({
 
       {/* 完整机理诊断报告全屏弹窗 */}
       {showFullReportModal && (
-        <div className="fixed inset-0 z-60 overflow-y-auto flex items-center justify-center p-4 bg-black/60 animate-in fade-in duration-150">
-          <div className="bg-white rounded-xl max-w-3xl w-full border border-[#D9D9D9] shadow-2xl p-6 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-[#E8E8E8]">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded bg-purple-100 text-[#722ED1]">
-                  <BrainCircuit className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-[#1F1F1F]">
-                    AI 多物理场电化学机理深度诊断全量分析报告
-                  </h3>
-                  <span className="text-xs text-[#8C8C8C] font-mono">
-                    报告编号: REP-{diagTask.id} · 生成时间: 2026-08-25 10:45:00
-                  </span>
-                </div>
+        <div className="fixed inset-0 z-60 overflow-y-auto flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-[2px] animate-in fade-in duration-150">
+          <div className="bg-[#f6f7f9] rounded-xl max-w-[1080px] w-full max-h-[92vh] border border-[#e4e4e7] shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-5 py-3 bg-white border-b border-[#e4e4e7] flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <BrainCircuit className="w-5 h-5 text-[#334155] shrink-0" />
+                <span className="font-mono text-xs font-bold text-[#334155] bg-[#f1f3f5] px-2 py-0.5 rounded border border-[#e4e4e7]">
+                  REP-{diagTask.id}
+                </span>
+                <h3 className="text-sm font-bold text-[#18181b] truncate">
+                  现网离线诊断报告 · {risk.stationName}
+                </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowFullReportModal(false)}
-                className="text-[#8C8C8C] hover:text-[#262626] cursor-pointer"
+                className="p-1.5 text-[#52525b] hover:text-[#18181b] hover:bg-[#f1f3f5] rounded-md cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-3.5 text-xs text-[#262626] max-h-[65vh] overflow-y-auto pr-1">
-              <div className="p-3.5 bg-purple-50/50 rounded-lg border border-purple-200 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-xs text-[#722ED1]">一、物理故障机理根因定性</span>
-                  <span className="text-xs font-bold text-[#52C41A] font-mono">置信度 97.8%</span>
-                </div>
-                <p className="text-xs leading-relaxed text-[#262626]">
-                  {diagTask.rootCause}。根据频域阻抗分析（EIS），该极柱欧姆接触阻抗偏离同簇基线均值 +32.4%，大电流充放电下局部热通量集中，焦耳热功率达 28.5W，引发单体端子温升达 9.4℃。
-                </p>
-              </div>
-
-              <div className="p-3.5 bg-[#FAFAFA] rounded-lg border border-[#E8E8E8] space-y-2">
-                <span className="font-bold text-xs text-[#1F1F1F] block">二、时序高频特征与阻抗拓扑计算结果</span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
-                  <div className="bg-white p-2 rounded border border-[#E8E8E8]">
-                    <span className="text-[10px] text-[#8C8C8C] block">接触电阻 R_contact</span>
-                    <span className="font-bold text-[#F5222D]">0.38 mΩ</span>
-                  </div>
-                  <div className="bg-white p-2 rounded border border-[#E8E8E8]">
-                    <span className="text-[10px] text-[#8C8C8C] block">等效紧固力矩 Torque</span>
-                    <span className="font-bold text-[#F5222D]">4.2 N·m</span>
-                  </div>
-                  <div className="bg-white p-2 rounded border border-[#E8E8E8]">
-                    <span className="text-[10px] text-[#8C8C8C] block">实测焦耳发热功率 P_loss</span>
-                    <span className="font-bold text-[#FA8C16]">28.5 W</span>
-                  </div>
-                  <div className="bg-white p-2 rounded border border-[#E8E8E8]">
-                    <span className="text-[10px] text-[#8C8C8C] block">温升速率 dT/dt</span>
-                    <span className="font-bold text-[#FA8C16]">0.18 ℃/min</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-3.5 bg-green-50/50 rounded-lg border border-green-200 space-y-2">
-                <span className="font-bold text-xs text-[#389E0D] block">三、标准化消缺闭环与防范策略</span>
-                <p className="text-xs leading-relaxed text-[#262626]">
-                  1. 断开直流开关验电放电后，使用数显扭矩扳手重新紧固螺栓至 10.0±0.5 N·m；<br />
-                  2. 涂抹紫铜导电防氧化硅脂，并使用红外热像仪在 0.5C 带载验证温差；<br />
-                  3. 平台在线下发主动均衡参数修正，消除单体 SOC 极化偏差。
-                </p>
-              </div>
+            <div className="flex-1 overflow-y-auto">
+              <StructuredDiagnosisReportView
+                taskInput={aiTaskInput}
+                report={structuredReport}
+                showExportActions={true}
+                onNotify={(msg) => setStatusMessage(msg)}
+              />
             </div>
 
-            <div className="flex items-center justify-between pt-3 border-t border-[#E8E8E8] flex-wrap gap-2">
+            <div className="px-5 py-3.5 bg-white border-t border-[#e4e4e7] flex items-center justify-between flex-wrap gap-2 shrink-0">
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => alert('报告导出完成（PDF格式）')}
-                  className="px-3 py-1.5 bg-white border border-[#D9D9D9] hover:border-[#1890FF] text-[#595959] hover:text-[#1890FF] rounded text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>导出 PDF 详报</span>
-                </button>
-
                 {/* 诊断评价反馈 */}
                 <div className="flex items-center bg-[#FAFAFA] rounded border border-[#D9D9D9] p-0.5">
                   <button
@@ -2276,26 +2085,28 @@ export const RiskAnalysisDrawer: React.FC<RiskAnalysisDrawerProps> = ({
                     setShowFullReportModal(false);
                     handleOpenSaveAsCaseModal();
                   }}
-                  className="px-3.5 py-1.5 bg-[#E6F7FF] border border-[#91D5FF] text-[#0050B3] hover:bg-[#1890FF] hover:text-white rounded text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer shadow-2xs"
+                  className="px-3.5 py-1.5 bg-white border border-[#e4e4e7] text-[#18181b] hover:bg-[#f1f3f5] rounded text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
                 >
-                  <BookmarkPlus className="w-3.5 h-3.5" />
+                  <BookmarkPlus className="w-3.5 h-3.5 text-[#334155]" />
                   <span>一键转为知识库案例</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setShowFullReportModal(false)}
-                  className="px-3.5 py-1.5 bg-white border border-[#D9D9D9] text-[#595959] rounded text-xs hover:text-[#262626] cursor-pointer"
+                  className="px-3.5 py-1.5 bg-white border border-[#e4e4e7] text-[#52525b] rounded text-xs hover:text-[#18181b] cursor-pointer"
                 >
                   关闭
                 </button>
-                <button
-                  type="button"
-                  onClick={handleAdoptAiDiagAndConvertToTicket}
-                  className="px-4 py-1.5 bg-[#722ED1] text-white rounded text-xs font-semibold hover:bg-[#531DAB] cursor-pointer shadow-xs"
-                >
-                  采纳诊断并转工单
-                </button>
+                {!isConverted && (
+                  <button
+                    type="button"
+                    onClick={handleAdoptAiDiagAndConvertToTicket}
+                    className="px-4 py-1.5 bg-[#334155] text-white rounded text-xs font-semibold hover:bg-[#1e293b] cursor-pointer shadow-xs"
+                  >
+                    采纳诊断并转工单
+                  </button>
+                )}
               </div>
             </div>
           </div>
