@@ -2825,7 +2825,9 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                             : 'bg-white border border-[#e4e4e7] text-[#18181b]'
                         }`}
                       >
-                        {msg.content}
+                        {msg.kind === 'mode_intro' && activeSession.featureMode === 'fault_diagnosis'
+                          ? '已进入【故障诊断】深度模式。请先完成【步骤 1：上传离线故障日志】，系统将对日志进行分帧解码与时间窗解析；日志解析完成后，再进入【步骤 2】通过对话引导采集故障现象并确认诊断清单。'
+                          : msg.content}
 
                         {msg.attachment && (
                           <div
@@ -2856,8 +2858,8 @@ export const AiDiagnosisPage: React.FC<AiDiagnosisPageProps> = ({
                         )}
                       </div>
 
-                      {/* 首次新建对话：三种模式介绍与选择卡片 */}
-                      {msg.kind === 'mode_intro' && (
+                      {/* 首次新建对话：三种模式介绍与选择卡片（点击故障诊断时隐藏） */}
+                      {msg.kind === 'mode_intro' && activeSession.featureMode !== 'fault_diagnosis' && (
                         <div className="w-full grid grid-cols-1 md:grid-cols-3 gap-2.5">
                           {FEATURE_MODE_OPTIONS.map((modeMeta) => {
                             const isSelected = activeSession.featureMode === modeMeta.id;

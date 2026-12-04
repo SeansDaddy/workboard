@@ -157,144 +157,149 @@ export const StructuredDiagnosisReportView: React.FC<StructuredDiagnosisReportVi
           <h3 className="mt-5 mb-2.5 text-[14px] font-bold text-[#18181b]">
             故障传播链（泳道 / 时序链路图）
           </h3>
-          <div className="border border-[#e4e4e7] rounded-[8px] p-3.5 bg-white overflow-x-auto">
-            <svg
-              viewBox="0 0 960 275"
-              className="w-full min-w-[720px] h-[275px]"
-              role="img"
-              aria-label="故障传播链泳道时序图"
-            >
-              <defs>
-                <marker
-                  id={markerArrId}
-                  viewBox="0 0 10 10"
-                  refX="8"
-                  refY="5"
-                  markerWidth="6"
-                  markerHeight="6"
-                  orient="auto"
-                >
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155" />
-                </marker>
-                <marker
-                  id={markerArrRedId}
-                  viewBox="0 0 10 10"
-                  refX="8"
-                  refY="5"
-                  markerWidth="6"
-                  markerHeight="6"
-                  orient="auto"
-                >
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c" />
-                </marker>
-              </defs>
+          <div className="border border-[#e4e4e7] rounded-[8px] p-3.5 bg-white">
+            <div className="overflow-x-auto">
+              <svg
+                viewBox="0 0 960 275"
+                className="w-full min-w-[720px] h-[275px]"
+                role="img"
+                aria-label="故障传播链泳道时序图"
+              >
+                <defs>
+                  <marker
+                    id={markerArrId}
+                    viewBox="0 0 10 10"
+                    refX="8"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto"
+                  >
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155" />
+                  </marker>
+                  <marker
+                    id={markerArrRedId}
+                    viewBox="0 0 10 10"
+                    refX="8"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto"
+                  >
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c" />
+                  </marker>
+                </defs>
 
-              <line x1="150" y1="22" x2="940" y2="22" stroke="#cbd5e1" strokeWidth="1" />
-              <text x="190" y="15" textAnchor="middle" fontSize="11" fontWeight="600" fill="#52525b">
-                {report.swimlane.timeLabels[0]}
-              </text>
-              <text x="395" y="15" textAnchor="middle" fontSize="11" fontWeight="600" fill="#52525b">
-                {report.swimlane.timeLabels[1]}
-              </text>
-              <text x="605" y="15" textAnchor="middle" fontSize="11" fontWeight="600" fill="#b91c1c">
-                {report.swimlane.timeLabels[2]}
-              </text>
-              <text x="825" y="15" textAnchor="middle" fontSize="11" fontWeight="600" fill="#b91c1c">
-                {report.swimlane.timeLabels[3]}
-              </text>
+                <line x1="150" y1="22" x2="940" y2="22" stroke="#cbd5e1" strokeWidth="1" />
+                <text x="190" y="15" textAnchor="middle" fontSize="11" fontWeight="600" fill="#52525b">
+                  {report.swimlane.timeLabels[0]}
+                </text>
+                <text x="395" y="15" textAnchor="middle" fontSize="11" fontWeight="600" fill="#52525b">
+                  {report.swimlane.timeLabels[1]}
+                </text>
+                <text x="605" y="15" textAnchor="middle" fontSize="11" fontWeight="600" fill="#b91c1c">
+                  {report.swimlane.timeLabels[2]}
+                </text>
+                <text x="825" y="15" textAnchor="middle" fontSize="11" fontWeight="600" fill="#b91c1c">
+                  {report.swimlane.timeLabels[3]}
+                </text>
 
-              <rect x="10" y="28" width="940" height="76" rx="6" fill="#f8fafc" stroke="#e4e4e7" />
-              <rect x="10" y="110" width="940" height="78" rx="6" fill="#ffffff" stroke="#e4e4e7" />
-              <rect x="10" y="194" width="940" height="72" rx="6" fill="#f8fafc" stroke="#e4e4e7" />
+                <rect x="10" y="28" width="940" height="76" rx="6" fill="#f8fafc" stroke="#e4e4e7" />
+                <rect x="10" y="110" width="940" height="78" rx="6" fill="#ffffff" stroke="#e4e4e7" />
+                <rect x="10" y="194" width="940" height="72" rx="6" fill="#f8fafc" stroke="#e4e4e7" />
 
-              <text x="22" y="70" fontSize="12.5" fontWeight="700" fill="#18181b">
-                {report.swimlane.laneNames[0]}
-              </text>
-              <text x="22" y="153" fontSize="12.5" fontWeight="700" fill="#18181b">
-                {report.swimlane.laneNames[1]}
-              </text>
-              <text x="22" y="234" fontSize="12.5" fontWeight="700" fill="#18181b">
-                {report.swimlane.laneNames[2]}
-              </text>
+                <text x="22" y="70" fontSize="12.5" fontWeight="700" fill="#18181b">
+                  {report.swimlane.laneNames[0]}
+                </text>
+                <text x="22" y="153" fontSize="12.5" fontWeight="700" fill="#18181b">
+                  {report.swimlane.laneNames[1]}
+                </text>
+                <text x="22" y="234" fontSize="12.5" fontWeight="700" fill="#18181b">
+                  {report.swimlane.laneNames[2]}
+                </text>
 
-              <rect x="145" y="40" width="160" height="50" rx="6" fill="#ffffff" stroke="#334155" strokeWidth="1.3" />
-              <text x="225" y="60" textAnchor="middle" fontSize="12" fontWeight="700" fill="#18181b">
-                {report.swimlane.nodes[0].title}
-              </text>
-              <text x="225" y="77" textAnchor="middle" fontSize="11" fill="#52525b">
-                {report.swimlane.nodes[0].sub}
-              </text>
+                <rect x="145" y="40" width="160" height="50" rx="6" fill="#ffffff" stroke="#334155" strokeWidth="1.3" />
+                <text x="225" y="60" textAnchor="middle" fontSize="12" fontWeight="700" fill="#18181b">
+                  {report.swimlane.nodes[0].title}
+                </text>
+                <text x="225" y="77" textAnchor="middle" fontSize="11" fill="#52525b">
+                  {report.swimlane.nodes[0].sub}
+                </text>
 
-              <line
-                x1="225"
-                y1="90"
-                x2="225"
-                y2="122"
-                stroke="#334155"
-                strokeWidth="1.4"
-                markerEnd={`url(#${markerArrId})`}
-              />
+                <line
+                  x1="225"
+                  y1="90"
+                  x2="225"
+                  y2="122"
+                  stroke="#334155"
+                  strokeWidth="1.4"
+                  markerEnd={`url(#${markerArrId})`}
+                />
 
-              <rect x="145" y="126" width="165" height="50" rx="6" fill="#ffffff" stroke="#334155" strokeWidth="1.3" />
-              <text x="227" y="146" textAnchor="middle" fontSize="12" fontWeight="700" fill="#18181b">
-                {report.swimlane.nodes[1].title}
-              </text>
-              <text x="227" y="163" textAnchor="middle" fontSize="11" fill="#52525b">
-                {report.swimlane.nodes[1].sub}
-              </text>
+                <rect x="145" y="126" width="165" height="50" rx="6" fill="#ffffff" stroke="#334155" strokeWidth="1.3" />
+                <text x="227" y="146" textAnchor="middle" fontSize="12" fontWeight="700" fill="#18181b">
+                  {report.swimlane.nodes[1].title}
+                </text>
+                <text x="227" y="163" textAnchor="middle" fontSize="11" fill="#52525b">
+                  {report.swimlane.nodes[1].sub}
+                </text>
 
-              <line
-                x1="310"
-                y1="151"
-                x2="345"
-                y2="151"
-                stroke="#b91c1c"
-                strokeWidth="1.4"
-                markerEnd={`url(#${markerArrRedId})`}
-              />
+                <line
+                  x1="310"
+                  y1="151"
+                  x2="345"
+                  y2="151"
+                  stroke="#b91c1c"
+                  strokeWidth="1.4"
+                  markerEnd={`url(#${markerArrRedId})`}
+                />
 
-              <rect x="350" y="126" width="175" height="50" rx="6" fill="#fef2f2" stroke="#b91c1c" strokeWidth="1.4" />
-              <text x="437" y="146" textAnchor="middle" fontSize="12" fontWeight="700" fill="#b91c1c">
-                {report.swimlane.nodes[2].title}
-              </text>
-              <text x="437" y="163" textAnchor="middle" fontSize="11" fill="#7f1d1d">
-                {report.swimlane.nodes[2].sub}
-              </text>
+                <rect x="350" y="126" width="175" height="50" rx="6" fill="#fef2f2" stroke="#b91c1c" strokeWidth="1.4" />
+                <text x="437" y="146" textAnchor="middle" fontSize="12" fontWeight="700" fill="#b91c1c">
+                  {report.swimlane.nodes[2].title}
+                </text>
+                <text x="437" y="163" textAnchor="middle" fontSize="11" fill="#7f1d1d">
+                  {report.swimlane.nodes[2].sub}
+                </text>
 
-              <path
-                d="M 437 176 L 437 206 L 540 206"
-                fill="none"
-                stroke="#b91c1c"
-                strokeWidth="1.4"
-                markerEnd={`url(#${markerArrRedId})`}
-              />
+                <path
+                  d="M 437 176 L 437 206 L 540 206"
+                  fill="none"
+                  stroke="#b91c1c"
+                  strokeWidth="1.4"
+                  markerEnd={`url(#${markerArrRedId})`}
+                />
 
-              <rect x="545" y="202" width="180" height="52" rx="6" fill="#fef2f2" stroke="#b91c1c" strokeWidth="1.5" />
-              <text x="635" y="223" textAnchor="middle" fontSize="12" fontWeight="700" fill="#b91c1c">
-                {report.swimlane.nodes[3].title}
-              </text>
-              <text x="635" y="241" textAnchor="middle" fontSize="11" fill="#7f1d1d">
-                {report.swimlane.nodes[3].sub}
-              </text>
+                <rect x="545" y="202" width="180" height="52" rx="6" fill="#fef2f2" stroke="#b91c1c" strokeWidth="1.5" />
+                <text x="635" y="223" textAnchor="middle" fontSize="12" fontWeight="700" fill="#b91c1c">
+                  {report.swimlane.nodes[3].title}
+                </text>
+                <text x="635" y="241" textAnchor="middle" fontSize="11" fill="#7f1d1d">
+                  {report.swimlane.nodes[3].sub}
+                </text>
 
-              <line
-                x1="725"
-                y1="228"
-                x2="755"
-                y2="228"
-                stroke="#b91c1c"
-                strokeWidth="1.5"
-                markerEnd={`url(#${markerArrRedId})`}
-              />
+                <line
+                  x1="725"
+                  y1="228"
+                  x2="755"
+                  y2="228"
+                  stroke="#b91c1c"
+                  strokeWidth="1.5"
+                  markerEnd={`url(#${markerArrRedId})`}
+                />
 
-              <rect x="760" y="200" width="180" height="56" rx="6" fill="#fef2f2" stroke="#b91c1c" strokeWidth="1.7" />
-              <text x="850" y="222" textAnchor="middle" fontSize="12" fontWeight="700" fill="#b91c1c">
-                {report.swimlane.nodes[4].title}
-              </text>
-              <text x="850" y="240" textAnchor="middle" fontSize="11" fontWeight="600" fill="#7f1d1d">
-                {report.swimlane.nodes[4].sub}
-              </text>
-            </svg>
+                <rect x="760" y="200" width="180" height="56" rx="6" fill="#fef2f2" stroke="#b91c1c" strokeWidth="1.7" />
+                <text x="850" y="222" textAnchor="middle" fontSize="12" fontWeight="700" fill="#b91c1c">
+                  {report.swimlane.nodes[4].title}
+                </text>
+                <text x="850" y="240" textAnchor="middle" fontSize="11" fontWeight="600" fill="#7f1d1d">
+                  {report.swimlane.nodes[4].sub}
+                </text>
+              </svg>
+            </div>
+            <p className="mt-3 pt-2.5 border-t border-[#e4e4e7] text-[13px] text-[#52525b] leading-relaxed m-0">
+              {report.swimlane.summaryNote}
+            </p>
           </div>
 
           {/* 定界证据（纵向排列：配置 / 告警列表 / 日志 / 性能） */}

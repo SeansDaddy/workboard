@@ -44,6 +44,7 @@ export interface DiagnosisReportContent {
       { title: string; sub: string },
       { title: string; sub: string }
     ];
+    summaryNote: string;
   };
   configTable: Array<{
     item: string;
@@ -162,7 +163,9 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
           { title: '3. 无功调节超调摆动', sub: '无功指令周期性过冲' },
           { title: '4. 交流电压抬升 >115%', sub: '弱网阻抗放大电压波动' },
           { title: '5. 过压保护跳闸', sub: '18/30 台 PCS 退出并网' }
-        ]
+        ],
+        summaryNote:
+          '说明：上述泳道图按时间轴（T0→T3）跨“电网与调压侧—PCS 控制器—交流母线/保护”三层呈现故障演化路径——T0 夜间弱网投入无功闭环调压后，PCS 控制器因比例增益 Kp=8/10 偏高且阻尼不足引发无功周期性摆动，受弱网阻抗放大效应影响导致交流母线电压抬升超过 115% 保护阈值，最终触发 18/30 台 PCS 过压保护跳闸退网。'
       },
       configTable: [
         { item: 'PCS 软件版本', current: 'V200R024C10SPC100', baseline: 'V200R024C10SPC120', status: '缺陷版本', isAlert: true },
@@ -228,7 +231,9 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
           { title: '3. 自放电速率 2.8mV/h', sub: '超同簇中位数 9.3 倍' },
           { title: '4. 簇内压差扩至 68mV', sub: '库仑效率下降 3.1%' },
           { title: '5. 微短路二级预警', sub: '建议 24h 内降额换芯' }
-        ]
+        ],
+        summaryNote:
+          '说明：上述泳道图按时间轴（T0→T3）纵向追踪了电芯微短路故障的静置识别链路——电池簇在 T0 进入 0A 静置期后，BMS 对单体电压执行连续滤波采样（排除采样线虚接抖动），T1~T2 阶段 Cell#16 开路电压呈现 2.8mV/h 线性自放电跌落（达同簇中位数 9.3 倍）并拉大簇内压差至 68mV，最终在 T3 触发微短路二级预警并限流至 0.2C。'
       },
       configTable: [
         { item: '静置自放电率 (K-value)', current: '2.80 mV/h', baseline: '≤ 0.30 mV/h', status: '超标 9.3 倍', isAlert: true },
@@ -293,7 +298,9 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
           { title: '3. 开关谐波纹波放大', sub: 'THDu 突增至 4.8%' },
           { title: '4. 开关损耗显著抬升', sub: 'IGBT 结温偏高 11.2℃' },
           { title: '5. 热阻告警触发降额', sub: 'PCS 输出功率折减 25%' }
-        ]
+        ],
+        summaryNote:
+          '说明：上述泳道图按时间轴（T0→T3）跨“电网并网端口—LC 滤波回路—IGBT 功率模组”揭示了硬件劣化传导机制——PCS 满载并网后，C3/C4 滤波电容容衰 28% 引发 LCL 谐振点偏移与开关次谐波倒灌（THDu 逼近 5% 国标限值），高频纹波损耗推高 IGBT 结温（ΔT=+11.2℃），最终在 T3 触发过温保护并自动降额至 75% Pn。'
       },
       configTable: [
         { item: '网侧电压谐波 THDu', current: '4.8%', baseline: '≤ 3.0% (国标限值 5%)', status: '临界超标', isAlert: true },
@@ -358,7 +365,9 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
           { title: '3. 末端压差扩至 68mV', sub: '短板电芯实际 SOC 偏高' },
           { title: '4. 单体提前触发过压', sub: '充电过程被迫提前截止' },
           { title: '5. 可用容量缩水 7.8%', sub: '需要执行满充主动均衡' }
-        ]
+        ],
+        summaryNote:
+          '说明：上述泳道图按时间轴（T0→T3）展现了运行策略偏差向木桶短板演化的完整过程——由于 EMS 连续 45 天在 20%~80% SOC 区间浅充浅放，磷酸铁锂平坦 OCV 区间导致 BMS 安时积分累积漂移，至 T2 阶段末端单体压差扩大至 68mV，使短板电芯在 T3 提前触及过压保护阈值并导致整簇可用容量缩水 7.8%。'
       },
       configTable: [
         { item: '簇末端容量分散度', current: '6.2%', baseline: '≤ 2.0%', status: '一致度偏低', isAlert: true },
@@ -423,7 +432,9 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
           { title: '3. 正极绝缘跌至 45kΩ', sub: '负极维持 980kΩ 正常' },
           { title: '4. 绝缘告警越限触发', sub: '低于 50kΩ 国家安全线' },
           { title: '5. 闭锁并网分簇排查', sub: '防止单极接地演化短路' }
-        ]
+        ],
+        summaryNote:
+          '说明：上述泳道图按时间轴（T0→T3）关联了舱外气象环境与高压直流绝缘保护动作逻辑——夜间相对湿度攀升至 92% 后，直流汇流柜穿舱老化密封胶圈处出现局部凝露水膜，造成正极对地绝缘阻抗阶跃跌落至 45 kΩ（负极维持 980 kΩ 正常），IMD 监测单元在 T3 触发低于 50 kΩ 安全红线告警并闭锁并网。'
       },
       configTable: [
         { item: '正极对地绝缘阻抗 R+', current: '45 kΩ', baseline: '≥ 500 kΩ (告警线 50 kΩ)', status: '严重越限', isAlert: true },
@@ -489,7 +500,9 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
           { title: '3. 48h 压降 0.08 MPa', sub: '水箱液位触及低限' },
           { title: '4. 回路压力 0.19 MPa', sub: '逼近 0.18 MPa 停机线' },
           { title: '5. 提前预警派单处置', sub: '防止 48h 后水冷中断' }
-        ]
+        ],
+        summaryNote:
+          '说明：上述泳道图按时间轴（T0→T3）描述了液冷二次侧微渗漏的渐进式演进过程——循环泵恒速运行期间，模组液冷板快插接头出现约 12 mL/h 微渗漏，经过 48 小时累计压降达 0.08 MPa 并耗尽膨胀水箱补液裕度，管路压力在 T2 跌至 0.19 MPa（逼近 0.18 MPa 停机线），从而触发辅控提前派单消缺。'
       },
       configTable: [
         { item: '液冷回路稳态压力', current: '0.19 MPa', baseline: '0.24 ~ 0.28 MPa', status: '逼近 0.18 MPa 预警线', isAlert: true },
@@ -552,7 +565,9 @@ function buildDiagnosisReportContentCore(task: DiagnosisReportInput): DiagnosisR
         { title: '3. 极柱温升 0.38℃/min', sub: '局部温度快速攀升至 43.6℃' },
         { title: '4. 温差 ΔT=9.4℃ & ΔV=68mV', sub: '红外热斑集中于铜排端子' },
         { title: '5. 一级过温预警限流', sub: '功率折减 40%，需复紧消缺' }
-      ]
+      ],
+      summaryNote:
+        '说明：上述泳道图按时间轴（T0→T3）刻画了“电气工况诱发—热电耦合放大—保护限幅动作”的故障传播链路——EMS 启动 0.5C（150A）高峰放电后，03#模组正极端子因紧固力矩松动（4.2 N·m）导致接触电阻升至 0.85 mΩ 并持续产生 19.1W 局部焦耳热，BMU 采集到极柱温升斜率达 0.38℃/min、温差 ΔT=9.4℃ 且伴随 68mV IR 压降偏移，最终触发一级过温预警并执行 40% 功率折减。'
     },
     configTable: [
       { item: '正极端子紧固力矩（反演）', current: '4.2 N·m', baseline: '8.0 ± 0.5 N·m', status: '力矩严重衰减', isAlert: true },
@@ -757,6 +772,14 @@ export function generateStandaloneDiagnosisReportHtml(
     .log-line { white-space: nowrap; }
     .log-line.alert { color: var(--alert); font-weight: 600; }
     .plain-note { margin: 6px 0 0; color: var(--ink-muted); font-size: 13px; }
+    .swimlane-note {
+      margin: 12px 0 0;
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+      color: var(--ink-muted);
+      font-size: 13px;
+      line-height: 1.6;
+    }
     @media print {
       body { background: #fff; padding: 0; }
       .btn { display: none; }
@@ -836,6 +859,7 @@ export function generateStandaloneDiagnosisReportHtml(
           <text x="850" y="222" text-anchor="middle" font-size="12" font-weight="700" fill="#b91c1c">${report.swimlane.nodes[4].title}</text>
           <text x="850" y="240" text-anchor="middle" font-size="11" font-weight="600" fill="#7f1d1d">${report.swimlane.nodes[4].sub}</text>
         </svg>
+        <p class="swimlane-note">${report.swimlane.summaryNote}</p>
       </div>
 
       <div class="sub-title">定界证据（纵向排列：配置 / 告警列表 / 日志 / 性能）</div>
