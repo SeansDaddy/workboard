@@ -326,48 +326,27 @@ export const ChargingWorkbenchView: React.FC<ChargingWorkbenchViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Page Title */}
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-semibold text-[#1F1F1F]">充电领域告警工作台</h1>
-          <p className="text-xs text-[#8C8C8C] mt-0.5">
-            按地区部、代表处、场站、设备维度跟踪当前告警闭环进展；已闭环告警仅支持查看。
-          </p>
-        </div>
-        <div className="text-xs text-[#8C8C8C] flex items-center gap-3">
-          <span>
-            当前待处理 <strong className="font-mono text-[#1F1F1F] tabular-nums">{stats.activeCount}</strong>
-          </span>
-          <span className="h-3 w-px bg-[#D9D9D9]" />
-          <span>
-            未建单 <strong className="font-mono text-[#1F1F1F] tabular-nums">{stats.unlinkedActiveCount}</strong>
-          </span>
-        </div>
+      <div>
+        <h1 className="text-lg font-semibold text-[#1F1F1F]">充电领域告警工作台</h1>
       </div>
 
-      {/* Top KPI Strip (6 concise active-alarm cards, pure display) */}
+      {/* Top KPI Strip (6 focused two-line active-alarm cards, pure display) */}
       <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-        <div className="bg-white border border-[#E8E8E8] rounded-md px-4 py-3.5 min-w-0">
-          <div className="text-xs text-[#8C8C8C]">当前告警</div>
-          <div className="mt-1.5 flex items-baseline gap-1">
-            <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
+        <div className="bg-white border border-[#E8E8E8] rounded-md px-5 py-4 min-w-0">
+          <div className="text-[13px] font-medium text-[#595959] truncate">当前告警</div>
+          <div className="mt-2.5 flex items-baseline gap-1">
+            <span className="text-[30px] leading-none font-bold text-[#1F1F1F] font-mono tabular-nums tracking-tight">
               {stats.activeCount}
             </span>
             <span className="text-xs text-[#8C8C8C]">条</span>
           </div>
-          <div className="mt-1 text-xs text-[#8C8C8C] tabular-nums truncate">
-            紧急{' '}
-            <span className={stats.severityCounts.紧急 > 0 ? 'text-[#CF1322] font-medium' : 'text-[#595959]'}>
-              {stats.severityCounts.紧急}
-            </span>{' '}
-            条
-          </div>
         </div>
 
-        <div className="bg-white border border-[#E8E8E8] rounded-md px-4 py-3.5 min-w-0">
-          <div className="text-xs text-[#8C8C8C]">涉安高风险</div>
-          <div className="mt-1.5 flex items-baseline gap-1">
+        <div className="bg-white border border-[#E8E8E8] rounded-md px-5 py-4 min-w-0">
+          <div className="text-[13px] font-medium text-[#595959] truncate">涉安高风险</div>
+          <div className="mt-2.5 flex items-baseline gap-1">
             <span
-              className={`text-2xl font-bold font-mono tabular-nums ${
+              className={`text-[30px] leading-none font-bold font-mono tabular-nums tracking-tight ${
                 stats.safetyUrgentCount > 0 ? 'text-[#CF1322]' : 'text-[#1F1F1F]'
               }`}
             >
@@ -375,16 +354,13 @@ export const ChargingWorkbenchView: React.FC<ChargingWorkbenchViewProps> = ({
             </span>
             <span className="text-xs text-[#8C8C8C]">条</span>
           </div>
-          <div className="mt-1 text-xs text-[#8C8C8C] tabular-nums truncate">
-            含紧急 {stats.safetyUrgentCount} 条
-          </div>
         </div>
 
-        <div className="bg-white border border-[#E8E8E8] rounded-md px-4 py-3.5 min-w-0">
-          <div className="text-xs text-[#8C8C8C]">超24小时告警</div>
-          <div className="mt-1.5 flex items-baseline gap-1">
+        <div className="bg-white border border-[#E8E8E8] rounded-md px-5 py-4 min-w-0">
+          <div className="text-[13px] font-medium text-[#595959] truncate">超24小时告警</div>
+          <div className="mt-2.5 flex items-baseline gap-1">
             <span
-              className={`text-2xl font-bold font-mono tabular-nums ${
+              className={`text-[30px] leading-none font-bold font-mono tabular-nums tracking-tight ${
                 stats.overdueCount > 0 ? 'text-[#CF1322]' : 'text-[#1F1F1F]'
               }`}
             >
@@ -392,52 +368,35 @@ export const ChargingWorkbenchView: React.FC<ChargingWorkbenchViewProps> = ({
             </span>
             <span className="text-xs text-[#8C8C8C]">条</span>
           </div>
-          <div className="mt-1 text-xs text-[#8C8C8C] tabular-nums truncate">
-            最长 {stats.maxDurationHours.toFixed(1)}h
-          </div>
         </div>
 
-        <div className="bg-white border border-[#E8E8E8] rounded-md px-4 py-3.5 min-w-0">
-          <div className="text-xs text-[#8C8C8C]">受影响场站</div>
-          <div className="mt-1.5 flex items-baseline gap-1">
-            <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
+        <div className="bg-white border border-[#E8E8E8] rounded-md px-5 py-4 min-w-0">
+          <div className="text-[13px] font-medium text-[#595959] truncate">受影响场站</div>
+          <div className="mt-2.5 flex items-baseline gap-1">
+            <span className="text-[30px] leading-none font-bold text-[#1F1F1F] font-mono tabular-nums tracking-tight">
               {stats.stationCount}
             </span>
             <span className="text-xs text-[#8C8C8C]">座</span>
           </div>
-          <div className="mt-1 text-xs text-[#8C8C8C] tabular-nums truncate">
-            涉及 {stats.chargerCount} 台桩
-          </div>
         </div>
 
-        <div className="bg-white border border-[#E8E8E8] rounded-md px-4 py-3.5 min-w-0">
-          <div className="text-xs text-[#8C8C8C]">pcare 建单率</div>
-          <div className="mt-1.5 flex items-baseline gap-1.5">
-            <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
-              {stats.pcareRate}%
+        <div className="bg-white border border-[#E8E8E8] rounded-md px-5 py-4 min-w-0">
+          <div className="text-[13px] font-medium text-[#595959] truncate">pcare 建单率</div>
+          <div className="mt-2.5 flex items-baseline gap-0.5">
+            <span className="text-[30px] leading-none font-bold text-[#1F1F1F] font-mono tabular-nums tracking-tight">
+              {stats.pcareRate}
             </span>
-          </div>
-          <div className="mt-1 flex items-center gap-2 text-xs text-[#8C8C8C] tabular-nums">
-            <span className="truncate">未建单 {stats.unlinkedActiveCount} 条</span>
-          </div>
-          <div className="mt-1.5 h-1 w-full bg-[#F0F0F0] rounded-full overflow-hidden">
-            <div
-              className="h-full bg-[#1890FF] rounded-full transition-all"
-              style={{ width: `${stats.pcareRate}%` }}
-            />
+            <span className="text-xs font-mono text-[#8C8C8C]">%</span>
           </div>
         </div>
 
-        <div className="bg-white border border-[#E8E8E8] rounded-md px-4 py-3.5 min-w-0">
-          <div className="text-xs text-[#8C8C8C]">未处理告警</div>
-          <div className="mt-1.5 flex items-baseline gap-1">
-            <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
+        <div className="bg-white border border-[#E8E8E8] rounded-md px-5 py-4 min-w-0">
+          <div className="text-[13px] font-medium text-[#595959] truncate">未处理告警</div>
+          <div className="mt-2.5 flex items-baseline gap-1">
+            <span className="text-[30px] leading-none font-bold text-[#1F1F1F] font-mono tabular-nums tracking-tight">
               {stats.statusCounts.待派单 + stats.statusCounts.待受理}
             </span>
             <span className="text-xs text-[#8C8C8C]">条</span>
-          </div>
-          <div className="mt-1 text-xs text-[#8C8C8C] tabular-nums truncate">
-            待派 {stats.statusCounts.待派单} · 待受理 {stats.statusCounts.待受理}
           </div>
         </div>
       </section>
