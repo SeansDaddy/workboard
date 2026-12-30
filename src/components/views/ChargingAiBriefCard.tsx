@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
-  Sparkles,
+  FileText,
   RefreshCw,
   ChevronDown,
   ChevronUp,
@@ -32,7 +32,6 @@ const THINKING_STEPS = [
 
 function buildBriefFromAlarms(alarms: ChargingAlarmItem[]): ChargingAiBrief {
   const active = alarms.filter((a) => a.processStatus !== '已闭环');
-  const closed = alarms.filter((a) => a.processStatus === '已闭环');
   const urgent = active.filter((a) => a.severity === '紧急');
   const overdue = active.filter((a) => a.durationHours >= 24);
   const unlinked = active.filter((a) => !a.pcareTicketId?.trim());
@@ -41,8 +40,6 @@ function buildBriefFromAlarms(alarms: ChargingAlarmItem[]): ChargingAiBrief {
   );
   const pendingAccept = active.filter((a) => a.processStatus === '待验收');
 
-  const total = alarms.length;
-  const closeRate = total > 0 ? Math.round((closed.length / total) * 100) : 0;
   const pcareRate =
     active.length > 0
       ? Math.round(((active.length - unlinked.length) / active.length) * 100)
@@ -65,19 +62,21 @@ function buildBriefFromAlarms(alarms: ChargingAlarmItem[]): ChargingAiBrief {
 
   const headline =
     active.length === 0
-      ? '当前所有充电告警均已闭环，全域运行平稳'
-      : `当前未闭环 ${active.length} 条，含紧急 ${urgent.length} 条、超时 ${overdue.length} 条、未建单 ${unlinked.length} 条`;
+      ? '当前充电告警已全部处置完成'
+      : `当前待处理 ${active.length} 条：紧急 ${urgent.length} / 超时 ${overdue.length} / 未建单 ${unlinked.length}`;
 
-  const overview =
-    active.length === 0
-      ? `累计归档已闭环告警 ${closed.length} 条，闭环率 100%。建议继续保持日常巡检与设备温升监测。`
-      : `当前告警闭环率 ${closeRate}%（已闭环 ${closed.length} 条），pcare 建单率 ${pcareRate}%。${
-          topOffice ? `告警主要集中在「${topOffice[0]}」（${topOffice[1]} 条）。` : ''
-        }另有 ${pendingAssign.length} 条处于待派/待受理阶段、${pendingAccept.length} 条待验收${
-          topAssignee ? `，当前待办负荷最高责任人为 ${topAssignee[0]}（${topAssignee[1]} 条）。` : '。'
-        }`;
+  const overviewParts: string[] = [];
+  if (active.length === 0) {
+    overviewParts.push('全域运行平稳，保持日常巡检与温升监测即可');
+  } else {
+    overviewParts.push(`pcare 建单率 ${pcareRate}%`);
+    if (topOffice) overviewParts.push(`集中于 ${topOffice[0].split('·')[1] ?? topOffice[0]}（${topOffice[1]} 条）`);
+    if (topAssignee) overviewParts.push(`待办最多 ${topAssignee[0]}（${topAssignee[1]} 条）`);
+    if (pendingAssign.length > 0) overviewParts.push(`待派/受理 ${pendingAssign.length} 条`);
+  }
+  const overview = overviewParts.join(' · ');
 
-  // Pick up to 4 most critical focus items
+  // Pick top 3 most critical focus items with concise two-line structure
   const scored = [...active].sort((a, b) => {
     const score = (x: ChargingAlarmItem) =>
       (x.severity === '紧急' ? 100 : x.severity === '重要' ? 40 : 10) +
@@ -87,46 +86,34 @@ function buildBriefFromAlarms(alarms: ChargingAlarmItem[]): ChargingAiBrief {
     return score(b) - score(a);
   });
 
-  const focusItems: BriefFocusItem[] = scored.slice(0, 4).map((a) => {
-    const tags: string[] = [];
-    if (a.severity === '紧急') tags.push('紧急');
-    if (a.durationHours >= 24) tags.push(`超时 ${a.durationHours.toFixed(1)}h`);
-    if (!a.pcareTicketId?.trim()) tags.push('未建 pcare 单');
+  const focusItems: BriefFocusItem[] = scored.slice(0, 3).map((a) => {
+    const meta: string[] = [a.stationName, a.assignee];
+    if (a.durationHours >= 24) meta.push(`持续 ${a.durationHours.toFixed(1)}h`);
+    if (!a.pcareTicketId?.trim()) meta.push('未建单');
 
     return {
-      title: `${a.stationName} · ${a.title}`,
-      detail: `${a.chargerCode}#${a.connectorCode}，${
-        tags.length > 0 ? tags.join(' / ') + '，' : ''
-      }责任人 ${a.assignee}，状态「${a.processStatus}」`,
+      title: a.title,
+      detail: meta.join(' · '),
       level: a.severity === '紧急' || a.durationHours >= 24 ? 'urgent' : 'normal',
     };
   });
 
   const actionSuggestions: string[] = [];
   if (unlinked.length > 0) {
-    const first = unlinked[0];
-    actionSuggestions.push(
-      `优先为 ${unlinked.length} 条未建单告警补录 pcare 单号（首推 ${first.stationName}「${first.chargerCode}」）。`
-    );
+    actionSuggestions.push(`为 ${unlinked.length} 条未建单告警补录 pcare 单号`);
   }
   if (overdue.length > 0) {
     const firstOverdue = [...overdue].sort((a, b) => b.durationHours - a.durationHours)[0];
-    actionSuggestions.push(
-      `督办 ${overdue.length} 条超时未闭环告警，重点跟踪 ${firstOverdue.assignee} 负责的 ${firstOverdue.stationName}（已持续 ${firstOverdue.durationHours.toFixed(1)}h）。`
-    );
+    actionSuggestions.push(`督办 ${overdue.length} 条超时告警，优先跟进 ${firstOverdue.assignee}`);
   }
   if (pendingAccept.length > 0) {
-    actionSuggestions.push(
-      `尽快复核 ${pendingAccept.length} 条「待验收」告警并完成闭环归档，稳步拉升闭环率。`
-    );
+    actionSuggestions.push(`复核 ${pendingAccept.length} 条待验收告警并确认归档`);
   }
   if (actionSuggestions.length < 3 && urgent.length > 0) {
-    actionSuggestions.push(
-      `针对 ${urgent.length} 条紧急告警落实停枪隔离与备件核查，避免扩大至同站其他桩体。`
-    );
+    actionSuggestions.push(`核查 ${urgent.length} 条紧急告警的停枪隔离与备件`);
   }
   if (actionSuggestions.length === 0) {
-    actionSuggestions.push('持续关注液冷超充终端枪温与绝缘阻抗变化，做好高峰期巡检保障。');
+    actionSuggestions.push('持续关注液冷终端枪温与绝缘阻抗变化');
   }
 
   return {
@@ -232,21 +219,21 @@ export const ChargingAiBriefCard: React.FC<ChargingAiBriefCardProps> = ({ alarms
     const actionSlices = targetBrief.actionSuggestions.map((s) => take(s));
 
     const cursorSpan = (
-      <span className="inline-block w-[2px] h-[13px] bg-[#1890FF] align-middle ml-0.5 animate-pulse" />
+      <span className="inline-block w-[1.5px] h-[14px] bg-[#1890FF] align-middle ml-0.5 animate-pulse" />
     );
 
     const anyFocusVisible = focusSlices.some((f) => f.visible);
     const anyActionVisible = actionSlices.some((a) => a.visible);
 
     return (
-      <div className="space-y-3">
+      <div className="space-y-4">
         <div>
-          <div className="text-sm font-semibold text-[#1F1F1F] leading-snug min-h-[20px]">
+          <div className="text-[15px] font-semibold text-[#1F1F1F] leading-snug min-h-[22px] tabular-nums">
             {headlineSlice.text}
             {phase === 'typing' && headlineSlice.active && cursorSpan}
           </div>
           {overviewSlice.visible && (
-            <p className="mt-1 text-xs text-[#595959] leading-relaxed">
+            <p className="mt-1.5 text-[13px] text-[#595959] leading-relaxed tabular-nums">
               {overviewSlice.text}
               {phase === 'typing' && overviewSlice.active && cursorSpan}
             </p>
@@ -254,29 +241,35 @@ export const ChargingAiBriefCard: React.FC<ChargingAiBriefCardProps> = ({ alarms
         </div>
 
         {(anyFocusVisible || anyActionVisible) && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-2.5 border-t border-[#F0F0F0] text-xs">
-            <div className="lg:col-span-2 space-y-2">
-              {anyFocusVisible && <div className="font-semibold text-[#262626]">重点关注</div>}
-              <ul className="space-y-1.5">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-3.5 border-t border-[#F0F0F0]">
+            <div className="lg:col-span-7">
+              {anyFocusVisible && (
+                <div className="text-xs font-medium text-[#8C8C8C] mb-2">重点关注</div>
+              )}
+              <ul className="divide-y divide-[#F5F5F5]">
                 {focusSlices.map((item, idx) =>
                   item.visible ? (
-                    <li key={idx} className="flex items-start gap-2 leading-relaxed">
-                      <span
-                        className={`mt-1.5 w-1.5 h-1.5 rounded-full shrink-0 ${
-                          item.level === 'urgent' ? 'bg-[#CF1322]' : 'bg-[#8C8C8C]'
-                        }`}
-                      />
-                      <div className="min-w-0">
-                        <span className="font-medium text-[#1F1F1F]">{item.title.text}</span>
-                        {phase === 'typing' && item.title.active && cursorSpan}
+                    <li key={idx} className="py-2 first:pt-0 last:pb-0 flex items-start gap-3">
+                      <span className="font-mono tabular-nums text-xs text-[#8C8C8C] w-5 shrink-0 pt-[2px]">
+                        0{idx + 1}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-medium text-[#1F1F1F] leading-snug">
+                          {item.title.text}
+                          {phase === 'typing' && item.title.active && cursorSpan}
+                        </div>
                         {item.detail.visible && (
-                          <>
-                            <span className="text-[#8C8C8C] mx-1">—</span>
-                            <span className="text-[#595959]">{item.detail.text}</span>
+                          <div className="mt-0.5 text-xs text-[#8C8C8C] tabular-nums truncate">
+                            {item.detail.text}
                             {phase === 'typing' && item.detail.active && cursorSpan}
-                          </>
+                          </div>
                         )}
                       </div>
+                      {item.level === 'urgent' && (
+                        <span className="text-xs font-medium text-[#CF1322] shrink-0 whitespace-nowrap pt-[2px]">
+                          紧急
+                        </span>
+                      )}
                     </li>
                   ) : null
                 )}
@@ -284,14 +277,16 @@ export const ChargingAiBriefCard: React.FC<ChargingAiBriefCardProps> = ({ alarms
             </div>
 
             {anyActionVisible && (
-              <div className="space-y-2 lg:border-l lg:border-[#F0F0F0] lg:pl-4">
-                <div className="font-semibold text-[#262626]">处置建议</div>
-                <ol className="space-y-1.5 text-[#595959]">
+              <div className="lg:col-span-5 lg:border-l lg:border-[#F0F0F0] lg:pl-6">
+                <div className="text-xs font-medium text-[#8C8C8C] mb-2">处置建议</div>
+                <ol className="divide-y divide-[#F5F5F5] text-[#595959]">
                   {actionSlices.map((act, idx) =>
                     act.visible ? (
-                      <li key={idx} className="flex items-start gap-2 leading-relaxed">
-                        <span className="font-mono text-[#1890FF] shrink-0">{idx + 1}.</span>
-                        <span>
+                      <li key={idx} className="py-2 first:pt-0 last:pb-0 flex items-start gap-2.5 text-[13px] leading-relaxed">
+                        <span className="font-mono tabular-nums text-xs text-[#8C8C8C] shrink-0 pt-[2px]">
+                          {idx + 1}.
+                        </span>
+                        <span className="min-w-0">
                           {act.text}
                           {phase === 'typing' && act.active && cursorSpan}
                         </span>
@@ -307,33 +302,36 @@ export const ChargingAiBriefCard: React.FC<ChargingAiBriefCardProps> = ({ alarms
     );
   };
 
-  const isBusy = phase === 'thinking' || phase === 'typing';
-
   return (
-    <section className="bg-white border border-[#E8E8E8] border-l-2 border-l-[#1890FF] rounded-md overflow-hidden">
-      {/* Header */}
-      <div className="px-4 py-2.5 flex items-center justify-between gap-3 bg-[#FAFAFA] border-b border-[#F0F0F0]">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Sparkles className={`w-4 h-4 text-[#1890FF] shrink-0 ${isBusy ? 'animate-pulse' : ''}`} />
-          <span className="text-xs font-semibold text-[#1F1F1F] whitespace-nowrap shrink-0">
+    <section className="bg-white border border-[#E8E8E8] rounded-md overflow-hidden">
+      {/* Header matching table toolbar style */}
+      <div className="px-5 py-3 flex items-center justify-between gap-3 bg-[#FAFAFA] border-b border-[#E8E8E8]">
+        <div className="flex items-center gap-2 min-w-0">
+          <FileText className="w-4 h-4 text-[#595959] shrink-0" />
+          <span className="text-[13px] font-semibold text-[#1F1F1F] whitespace-nowrap shrink-0">
             AI 运维简报
           </span>
           {phase === 'thinking' && (
-            <span className="text-xs text-[#8C8C8C] truncate">
-              思考中 · {THINKING_STEPS[thinkingStepIdx]}
-            </span>
+            <>
+              <span className="h-3 w-px bg-[#D9D9D9] shrink-0" />
+              <span className="text-xs text-[#8C8C8C] truncate">
+                {THINKING_STEPS[thinkingStepIdx]}
+              </span>
+            </>
           )}
           {!expanded && phase !== 'thinking' && targetBrief?.headline && (
             <>
               <span className="h-3 w-px bg-[#D9D9D9] shrink-0" />
-              <span className="text-xs text-[#595959] truncate">{targetBrief.headline}</span>
+              <span className="text-xs text-[#595959] truncate tabular-nums">
+                {targetBrief.headline}
+              </span>
             </>
           )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0 text-xs">
           {phase === 'done' && generatedAt && (
-            <span className="text-[#8C8C8C] font-mono hidden sm:inline">
+            <span className="text-xs text-[#8C8C8C] font-mono tabular-nums hidden sm:inline">
               更新于 {generatedAt}
             </span>
           )}
@@ -351,7 +349,7 @@ export const ChargingAiBriefCard: React.FC<ChargingAiBriefCardProps> = ({ alarms
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
-            className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[#595959] hover:bg-[#EFEFEF] transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[#595959] hover:text-[#1F1F1F] hover:bg-[#EFEFEF] transition-colors cursor-pointer whitespace-nowrap"
             aria-label={expanded ? '收起简报' : '展开简报'}
           >
             <span>{expanded ? '收起' : '展开'}</span>
@@ -362,19 +360,19 @@ export const ChargingAiBriefCard: React.FC<ChargingAiBriefCardProps> = ({ alarms
 
       {/* Expandable Body */}
       {expanded && (
-        <div className="px-4 py-3.5">
+        <div className="px-5 py-4">
           {phase === 'thinking' ? (
-            <div className="space-y-2.5">
-              <div className="flex items-center gap-2 text-xs text-[#595959]">
-                <span className="inline-block w-3 h-3 rounded-full border-2 border-[#1890FF] border-t-transparent animate-spin shrink-0" />
+            <div className="space-y-3">
+              <div className="flex items-center gap-2 text-[13px] text-[#595959]">
+                <span className="inline-block w-3.5 h-3.5 rounded-full border-[1.5px] border-[#8C8C8C] border-t-transparent animate-spin shrink-0" />
                 <span>{THINKING_STEPS[thinkingStepIdx]}</span>
-                <span className="text-[#8C8C8C] font-mono text-[11px]">
-                  ({thinkingStepIdx + 1}/{THINKING_STEPS.length})
+                <span className="text-[#8C8C8C] font-mono tabular-nums text-xs">
+                  {thinkingStepIdx + 1}/{THINKING_STEPS.length}
                 </span>
               </div>
-              <div className="space-y-2 pl-5 animate-pulse">
-                <div className="h-3 bg-[#F0F0F0] rounded w-3/5" />
-                <div className="h-2.5 bg-[#F5F5F5] rounded w-4/5" />
+              <div className="space-y-2.5 pt-0.5 animate-pulse">
+                <div className="h-3.5 bg-[#F5F5F5] rounded w-2/5" />
+                <div className="h-3 bg-[#F5F5F5] rounded w-3/4" />
               </div>
             </div>
           ) : (

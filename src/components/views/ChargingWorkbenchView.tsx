@@ -74,11 +74,16 @@ export const ChargingWorkbenchView: React.FC<ChargingWorkbenchViewProps> = ({
     [alarms]
   );
 
-  // Multi-dimensional KPI calculations
+  // Multi-dimensional KPI calculations (strictly focused on current active alarms)
   const stats = useMemo(() => {
     const totalCount = alarms.length;
     const activeCount = activeAlarms.length;
     const closedCount = closedAlarms.length;
+
+    const parseTimestampMs = (ts?: string) => {
+      if (!ts) return NaN;
+      return new Date(ts.replace(' ', 'T') + ':00').getTime();
+    };
 
     const severityCounts: Record<ChargingAlarmSeverity, number> = {
       紧急: 0,
@@ -90,10 +95,97 @@ export const ChargingWorkbenchView: React.FC<ChargingWorkbenchViewProps> = ({
       severityCounts[a.severity] += 1;
     });
 
+    // Safety-critical categories
+    const isSafetyCategory = (category: string) =>
+      category.includes('过温') || category.includes('绝缘') || category.includes('粘连');
+    const safetyAlarms = activeAlarms.filter((a) => isSafetyCategory(a.category));
+    const safetyCount = safetyAlarms.length;
+    const safetyUrgentCount = safetyAlarms.filter((a) => a.severity === '紧急').length;
+    const safetyRate = activeCount > 0 ? Math.round((safetyCount / activeCount) * 100) : 0;
+
+    // Category distribution
+    const categoryMap = new Map<string, number>();
+    activeAlarms.forEach((a) => {
+      categoryMap.set(a.category, (categoryMap.get(a.category) ?? 0) + 1);
+    });
+    const sortedCategories = Array.from(categoryMap.entries()).sort((a, b) => b[1] - a[1]);
+    const topCategory = sortedCategories[0] ?? null;
+    const secondCategory = sortedCategories[1] ?? null;
+    const categoryCount = sortedCategories.length;
+
+    // Duration & timeout distribution
+    const overdueCount = activeAlarms.filter((a) => a.durationHours >= 24).length;
+    const severeOverdueCount = activeAlarms.filter((a) => a.durationHours >= 48).length;
+    const lt6Count = activeAlarms.filter((a) => a.durationHours < 6).length;
+    const b6to24Count = activeAlarms.filter((a) => a.durationHours >= 6 && a.durationHours < 24).length;
+    const maxDurationHours =
+      activeCount > 0 ? Math.max(...activeAlarms.map((a) => a.durationHours)) : 0;
+    const avgDurationHours =
+      activeCount > 0
+        ? activeAlarms.reduce((acc, a) => acc + a.durationHours, 0) / activeCount
+        : 0;
+
+    // Region Dept & Representative Office distribution
+    const deptSet = new Set<string>();
+    const officeMap = new Map<string, number>();
+    activeAlarms.forEach((a) => {
+      deptSet.add(a.regionDept);
+      officeMap.set(a.representativeOffice, (officeMap.get(a.representativeOffice) ?? 0) + 1);
+    });
+    const sortedOffices = Array.from(officeMap.entries()).sort((a, b) => b[1] - a[1]);
+    const deptCount = deptSet.size;
+    const officeCount = sortedOffices.length;
+    const topOffice = sortedOffices[0] ?? null;
+
+    // Station impact
+    const stationMap = new Map<string, { name: string; count: number; hasUrgent: boolean }>();
+    activeAlarms.forEach((a) => {
+      const prev = stationMap.get(a.stationId);
+      if (prev) {
+        prev.count += 1;
+        if (a.severity === '紧急') prev.hasUrgent = true;
+      } else {
+        stationMap.set(a.stationId, {
+          name: a.stationName,
+          count: 1,
+          hasUrgent: a.severity === '紧急',
+        });
+      }
+    });
+    const stationCount = stationMap.size;
+    const urgentStationCount = Array.from(stationMap.values()).filter((s) => s.hasUrgent).length;
+    const topStation =
+      Array.from(stationMap.values()).sort((a, b) => {
+        if (b.count !== a.count) return b.count - a.count;
+        return Number(b.hasUrgent) - Number(a.hasUrgent);
+      })[0] ?? null;
+
+    // Device (charger & connector) impact
+    const chargerSet = new Set<string>();
+    let singleGunCount = 0;
+    let dualGunCount = 0;
+    let auxDeviceCount = 0;
+    activeAlarms.forEach((a) => {
+      chargerSet.add(`${a.stationId}-${a.chargerCode}`);
+      if (a.connectorCode.includes('双枪')) {
+        dualGunCount += 1;
+      } else if (a.connectorCode.includes('辅源')) {
+        auxDeviceCount += 1;
+      } else {
+        singleGunCount += 1;
+      }
+    });
+    const chargerCount = chargerSet.size;
+
+    // pcare ticket linkage
     const linkedActiveCount = activeAlarms.filter((a) => Boolean(a.pcareTicketId?.trim())).length;
     const unlinkedActiveCount = activeCount - linkedActiveCount;
+    const urgentUnlinkedCount = activeAlarms.filter(
+      (a) => a.severity === '紧急' && !a.pcareTicketId?.trim()
+    ).length;
     const pcareRate = activeCount > 0 ? Math.round((linkedActiveCount / activeCount) * 100) : 100;
 
+    // Process status breakdown
     const statusCounts: Record<ChargingAlarmProcessStatus, number> = {
       待派单: 0,
       待受理: 0,
@@ -106,38 +198,81 @@ export const ChargingWorkbenchView: React.FC<ChargingWorkbenchViewProps> = ({
       statusCounts[a.processStatus] += 1;
     });
 
-    const closeRate = totalCount > 0 ? Math.round((closedCount / totalCount) * 100) : 0;
-    const mttrMinutes =
-      closedCount > 0
-        ? Math.round(
-            closedAlarms.reduce(
-              (acc, a) => acc + (a.resolutionMinutes ?? Math.round(a.durationHours * 60)),
-              0
-            ) / closedCount
-          )
-        : 0;
-
-    const overdueCount = activeAlarms.filter((a) => a.durationHours >= 24).length;
-
+    // Assignee workload concentration
     const assigneeMap = new Map<string, number>();
     activeAlarms.forEach((a) => {
       assigneeMap.set(a.assignee, (assigneeMap.get(a.assignee) ?? 0) + 1);
     });
+    const assigneeCount = assigneeMap.size;
+    const avgPerAssignee = assigneeCount > 0 ? (activeCount / assigneeCount).toFixed(1) : '0.0';
     const topAssignee = Array.from(assigneeMap.entries()).sort((a, b) => b[1] - a[1])[0] ?? null;
+
+    // Progress update timeliness relative to dataset reference timestamp
+    const occurredEndCandidates = activeAlarms
+      .map((a) => {
+        const startMs = parseTimestampMs(a.occurredAt);
+        return Number.isNaN(startMs) ? NaN : startMs + a.durationHours * 3600_000;
+      })
+      .filter((ms) => !Number.isNaN(ms));
+    const baseRefMs =
+      occurredEndCandidates.length > 0 ? Math.max(...occurredEndCandidates) : NaN;
+
+    let freshProgressCount = 0;
+    let staleProgressCount = 0;
+    activeAlarms.forEach((a) => {
+      const updatedMs = parseTimestampMs(a.progressUpdatedAt);
+      if (!Number.isNaN(baseRefMs) && !Number.isNaN(updatedMs)) {
+        const diffHours = (baseRefMs - updatedMs) / 3600_000;
+        if (diffHours <= 4) {
+          freshProgressCount += 1;
+        } else {
+          staleProgressCount += 1;
+        }
+      } else {
+        staleProgressCount += 1;
+      }
+    });
+    const freshProgressRate =
+      activeCount > 0 ? Math.round((freshProgressCount / activeCount) * 100) : 100;
 
     return {
       totalCount,
       activeCount,
       closedCount,
       severityCounts,
+      safetyCount,
+      safetyUrgentCount,
+      safetyRate,
+      topCategory,
+      secondCategory,
+      categoryCount,
+      overdueCount,
+      severeOverdueCount,
+      lt6Count,
+      b6to24Count,
+      maxDurationHours,
+      avgDurationHours,
+      deptCount,
+      officeCount,
+      topOffice,
+      stationCount,
+      urgentStationCount,
+      topStation,
+      chargerCount,
+      singleGunCount,
+      dualGunCount,
+      auxDeviceCount,
       linkedActiveCount,
       unlinkedActiveCount,
+      urgentUnlinkedCount,
       pcareRate,
       statusCounts,
-      closeRate,
-      mttrMinutes,
-      overdueCount,
+      assigneeCount,
+      avgPerAssignee,
       topAssignee,
+      freshProgressCount,
+      staleProgressCount,
+      freshProgressRate,
     };
   }, [alarms, activeAlarms, closedAlarms]);
 
@@ -209,19 +344,22 @@ export const ChargingWorkbenchView: React.FC<ChargingWorkbenchViewProps> = ({
         </div>
       </div>
 
-      {/* Top KPI Strip (Focused strictly on current active alarms) */}
+      {/* Top KPI Grid (12 pure-display cards derived from active alarm columns) */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5">
-          <div className="text-xs text-[#8C8C8C]">当前告警</div>
-          <div className="mt-1.5 flex items-baseline gap-1.5">
-            <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
-              {stats.activeCount}
-            </span>
-            <span className="text-xs text-[#8C8C8C]">条</span>
+        {/* Row 1: 告警总量与风险时效 */}
+        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5 flex flex-col justify-between min-w-0">
+          <div>
+            <div className="text-xs text-[#8C8C8C]">当前告警</div>
+            <div className="mt-1.5 flex items-baseline gap-1.5 min-h-[32px]">
+              <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
+                {stats.activeCount}
+              </span>
+              <span className="text-xs text-[#8C8C8C]">条</span>
+            </div>
           </div>
-          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between text-[11px] text-[#595959] tabular-nums">
+          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between gap-2 text-[11px] text-[#595959] tabular-nums">
             <span>
-              紧急 <strong className="text-[#CF1322]">{stats.severityCounts.紧急}</strong>
+              紧急 <strong className={stats.severityCounts.紧急 > 0 ? 'text-[#CF1322]' : 'text-[#262626]'}>{stats.severityCounts.紧急}</strong>
             </span>
             <span>
               重要 <strong>{stats.severityCounts.重要}</strong>
@@ -235,15 +373,174 @@ export const ChargingWorkbenchView: React.FC<ChargingWorkbenchViewProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5">
-          <div className="text-xs text-[#8C8C8C]">pcare 建单率</div>
-          <div className="mt-1.5 flex items-baseline gap-1.5">
-            <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
-              {stats.pcareRate}%
+        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5 flex flex-col justify-between min-w-0">
+          <div>
+            <div className="text-xs text-[#8C8C8C]">涉安高风险告警</div>
+            <div className="mt-1.5 flex items-baseline gap-1.5 min-h-[32px]">
+              <span
+                className={`text-2xl font-bold font-mono tabular-nums ${
+                  stats.safetyUrgentCount > 0 ? 'text-[#CF1322]' : 'text-[#1F1F1F]'
+                }`}
+              >
+                {stats.safetyCount}
+              </span>
+              <span className="text-xs text-[#8C8C8C] tabular-nums">条</span>
+              <span className="text-[11px] text-[#8C8C8C] ml-auto font-mono tabular-nums">
+                占 {stats.safetyRate}%
+              </span>
+            </div>
+          </div>
+          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between gap-2 text-[11px] text-[#595959] tabular-nums">
+            <span className="truncate">过温 / 绝缘 / 粘连</span>
+            <span className="whitespace-nowrap shrink-0">
+              紧急 <strong className={stats.safetyUrgentCount > 0 ? 'text-[#CF1322]' : 'text-[#262626]'}>{stats.safetyUrgentCount}</strong>
             </span>
-            <span className="text-xs text-[#8C8C8C] tabular-nums">
-              {stats.linkedActiveCount}/{stats.activeCount}
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5 flex flex-col justify-between min-w-0">
+          <div>
+            <div className="text-xs text-[#8C8C8C]">高频故障类别</div>
+            <div className="mt-1.5 flex items-baseline justify-between gap-2 min-h-[32px]">
+              <span
+                className="text-base font-bold text-[#1F1F1F] truncate"
+                title={stats.topCategory ? stats.topCategory[0] : '-'}
+              >
+                {stats.topCategory ? stats.topCategory[0] : '-'}
+              </span>
+              <span className="text-xs text-[#595959] font-mono tabular-nums whitespace-nowrap shrink-0">
+                {stats.topCategory ? `${stats.topCategory[1]} 条` : '0 条'}
+              </span>
+            </div>
+          </div>
+          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between gap-2 text-[11px] text-[#595959] tabular-nums">
+            <span className="whitespace-nowrap shrink-0">共 <strong>{stats.categoryCount}</strong> 类</span>
+            <span
+              className="truncate text-right"
+              title={stats.secondCategory ? `${stats.secondCategory[0]} (${stats.secondCategory[1]})` : ''}
+            >
+              {stats.secondCategory ? `次高 ${stats.secondCategory[0]} (${stats.secondCategory[1]})` : '-'}
             </span>
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5 flex flex-col justify-between min-w-0">
+          <div>
+            <div className="text-xs text-[#8C8C8C]">超时未闭环 (&gt;24h)</div>
+            <div className="mt-1.5 flex items-baseline gap-1.5 min-h-[32px]">
+              <span
+                className={`text-2xl font-bold font-mono tabular-nums ${
+                  stats.overdueCount > 0 ? 'text-[#CF1322]' : 'text-[#1F1F1F]'
+                }`}
+              >
+                {stats.overdueCount}
+              </span>
+              <span className="text-xs text-[#8C8C8C]">条</span>
+            </div>
+          </div>
+          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between gap-2 text-[11px] text-[#595959] tabular-nums">
+            <span>
+              &ge;48h <strong className={stats.severeOverdueCount > 0 ? 'text-[#CF1322]' : 'text-[#262626]'}>{stats.severeOverdueCount}</strong> 条
+            </span>
+            <span>
+              最长 <strong className="font-mono text-[#262626]">{stats.maxDurationHours.toFixed(1)}h</strong>
+            </span>
+          </div>
+        </div>
+
+        {/* Row 2: 持续时长与影响范围 */}
+        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5 flex flex-col justify-between min-w-0">
+          <div>
+            <div className="text-xs text-[#8C8C8C]">平均持续时长</div>
+            <div className="mt-1.5 flex items-baseline gap-1.5 min-h-[32px]">
+              <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
+                {stats.avgDurationHours.toFixed(1)}
+              </span>
+              <span className="text-xs text-[#8C8C8C]">h</span>
+            </div>
+          </div>
+          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between gap-2 text-[11px] text-[#595959] tabular-nums">
+            <span>&lt;6h <strong>{stats.lt6Count}</strong></span>
+            <span>6–24h <strong>{stats.b6to24Count}</strong></span>
+            <span>
+              &ge;24h <strong className={stats.overdueCount > 0 ? 'text-[#CF1322]' : 'text-[#262626]'}>{stats.overdueCount}</strong>
+            </span>
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5 flex flex-col justify-between min-w-0">
+          <div>
+            <div className="text-xs text-[#8C8C8C]">影响区域分布</div>
+            <div className="mt-1.5 flex items-baseline gap-1.5 min-h-[32px]">
+              <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
+                {stats.officeCount}
+              </span>
+              <span className="text-xs text-[#8C8C8C]">个代表处</span>
+            </div>
+          </div>
+          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between gap-2 text-[11px] text-[#595959] tabular-nums">
+            <span className="whitespace-nowrap shrink-0"><strong>{stats.deptCount}</strong> 个地区部</span>
+            <span
+              className="truncate text-right"
+              title={stats.topOffice ? `${stats.topOffice[0]} (${stats.topOffice[1]})` : ''}
+            >
+              最多 {stats.topOffice ? `${stats.topOffice[0]} (${stats.topOffice[1]})` : '-'}
+            </span>
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5 flex flex-col justify-between min-w-0">
+          <div>
+            <div className="text-xs text-[#8C8C8C]">受影响场站</div>
+            <div className="mt-1.5 flex items-baseline gap-1.5 min-h-[32px]">
+              <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
+                {stats.stationCount}
+              </span>
+              <span className="text-xs text-[#8C8C8C]">座</span>
+            </div>
+          </div>
+          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between gap-2 text-[11px] text-[#595959] tabular-nums">
+            <span className="whitespace-nowrap shrink-0">
+              含紧急 <strong className={stats.urgentStationCount > 0 ? 'text-[#CF1322]' : 'text-[#262626]'}>{stats.urgentStationCount}</strong> 座
+            </span>
+            <span
+              className="truncate text-right text-[#8C8C8C]"
+              title={stats.topStation ? `${stats.topStation.name} (${stats.topStation.count})` : ''}
+            >
+              {stats.topStation ? stats.topStation.name : '-'}
+            </span>
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5 flex flex-col justify-between min-w-0">
+          <div>
+            <div className="text-xs text-[#8C8C8C]">受影响桩 / 枪</div>
+            <div className="mt-1.5 flex items-baseline gap-1.5 min-h-[32px]">
+              <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
+                {stats.chargerCount}
+              </span>
+              <span className="text-xs text-[#8C8C8C]">台桩</span>
+            </div>
+          </div>
+          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between gap-2 text-[11px] text-[#595959] tabular-nums">
+            <span>单枪 <strong>{stats.singleGunCount}</strong></span>
+            <span>双枪 <strong>{stats.dualGunCount}</strong></span>
+            <span>辅源 <strong>{stats.auxDeviceCount}</strong></span>
+          </div>
+        </div>
+
+        {/* Row 3: 工单闭环与处置推进 */}
+        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5 flex flex-col justify-between min-w-0">
+          <div>
+            <div className="text-xs text-[#8C8C8C]">pcare 建单率</div>
+            <div className="mt-1.5 flex items-baseline gap-1.5 min-h-[32px]">
+              <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
+                {stats.pcareRate}%
+              </span>
+              <span className="text-xs text-[#8C8C8C] tabular-nums font-mono">
+                {stats.linkedActiveCount}/{stats.activeCount}
+              </span>
+            </div>
           </div>
           <div className="mt-2 space-y-1.5">
             <div className="h-1.5 w-full bg-[#F0F0F0] rounded-full overflow-hidden">
@@ -252,44 +549,67 @@ export const ChargingWorkbenchView: React.FC<ChargingWorkbenchViewProps> = ({
                 style={{ width: `${stats.pcareRate}%` }}
               />
             </div>
-            <div className="text-[11px] text-[#8C8C8C] tabular-nums">
-              未建单 <strong className="text-[#262626]">{stats.unlinkedActiveCount}</strong> 条
+            <div className="flex items-center justify-between gap-2 text-[11px] text-[#595959] tabular-nums">
+              <span>
+                未建单 <strong className="text-[#262626]">{stats.unlinkedActiveCount}</strong> 条
+              </span>
+              <span>
+                紧急未建 <strong className={stats.urgentUnlinkedCount > 0 ? 'text-[#CF1322]' : 'text-[#262626]'}>{stats.urgentUnlinkedCount}</strong>
+              </span>
             </div>
           </div>
         </div>
 
-        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5">
-          <div className="text-xs text-[#8C8C8C]">处置推进中</div>
-          <div className="mt-1.5 flex items-baseline gap-1.5">
-            <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
-              {stats.statusCounts.处理中 + stats.statusCounts.待验收}
-            </span>
-            <span className="text-xs text-[#8C8C8C]">条</span>
+        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5 flex flex-col justify-between min-w-0">
+          <div>
+            <div className="text-xs text-[#8C8C8C]">处置推进中</div>
+            <div className="mt-1.5 flex items-baseline gap-1.5 min-h-[32px]">
+              <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
+                {stats.statusCounts.处理中 + stats.statusCounts.待验收}
+              </span>
+              <span className="text-xs text-[#8C8C8C]">条</span>
+            </div>
           </div>
-          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between text-[11px] text-[#595959] tabular-nums">
+          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between gap-2 text-[11px] text-[#595959] tabular-nums">
             <span>待派/受理 <strong>{stats.statusCounts.待派单 + stats.statusCounts.待受理}</strong></span>
             <span>挂起 <strong>{stats.statusCounts.挂起中}</strong></span>
             <span>待验收 <strong>{stats.statusCounts.待验收}</strong></span>
           </div>
         </div>
 
-        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5">
-          <div className="text-xs text-[#8C8C8C]">超时未闭环 (&gt;24h)</div>
-          <div className="mt-1.5 flex items-baseline gap-1.5">
-            <span
-              className={`text-2xl font-bold font-mono tabular-nums ${
-                stats.overdueCount > 0 ? 'text-[#CF1322]' : 'text-[#1F1F1F]'
-              }`}
-            >
-              {stats.overdueCount}
-            </span>
-            <span className="text-xs text-[#8C8C8C]">条</span>
+        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5 flex flex-col justify-between min-w-0">
+          <div>
+            <div className="text-xs text-[#8C8C8C]">责任人待办集中度</div>
+            <div className="mt-1.5 flex items-baseline gap-1.5 min-h-[32px]">
+              <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
+                {stats.assigneeCount}
+              </span>
+              <span className="text-xs text-[#8C8C8C]">人</span>
+            </div>
           </div>
-          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between text-[11px] text-[#595959]">
-            <span>最高待办</span>
-            <span className="font-medium text-[#262626] tabular-nums">
-              {stats.topAssignee ? `${stats.topAssignee[0]} (${stats.topAssignee[1]})` : '-'}
+          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between gap-2 text-[11px] text-[#595959] tabular-nums">
+            <span>人均 <strong>{stats.avgPerAssignee}</strong> 条</span>
+            <span className="truncate text-right">
+              最高 <strong className="text-[#262626]">{stats.topAssignee ? `${stats.topAssignee[0]} (${stats.topAssignee[1]})` : '-'}</strong>
             </span>
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5 flex flex-col justify-between min-w-0">
+          <div>
+            <div className="text-xs text-[#8C8C8C]">进展更新时效</div>
+            <div className="mt-1.5 flex items-baseline gap-1.5 min-h-[32px]">
+              <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
+                {stats.freshProgressRate}%
+              </span>
+              <span className="text-xs text-[#8C8C8C] tabular-nums font-mono">
+                {stats.freshProgressCount}/{stats.activeCount}
+              </span>
+            </div>
+          </div>
+          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between gap-2 text-[11px] text-[#595959] tabular-nums">
+            <span>近4h已更 <strong>{stats.freshProgressCount}</strong> 条</span>
+            <span>超4h <strong className="text-[#262626]">{stats.staleProgressCount}</strong> 条</span>
           </div>
         </div>
       </section>
