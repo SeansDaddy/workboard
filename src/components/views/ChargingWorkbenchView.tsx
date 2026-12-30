@@ -1,0 +1,605 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Search,
+  RotateCcw,
+  Edit3,
+  Eye,
+} from 'lucide-react';
+import {
+  ChargingAlarmItem,
+  ChargingAlarmProcessStatus,
+  ChargingAlarmSeverity,
+} from '../../types';
+import {
+  CHARGING_ACTIVE_STATUSES,
+  CHARGING_SEVERITIES,
+} from '../../mock/chargingData';
+import { ChargingAiBriefCard } from './ChargingAiBriefCard';
+
+interface ChargingWorkbenchViewProps {
+  alarms: ChargingAlarmItem[];
+  onEditAlarm: (alarm: ChargingAlarmItem) => void;
+}
+
+type ListTab = 'active' | 'closed';
+
+/** Restrained semantic styling: neutral-first, blue primary, red only for urgent/overdue, green only for closed */
+const getSeverityBadge = (severity: ChargingAlarmSeverity) => {
+  switch (severity) {
+    case '紧急':
+      return 'bg-[#FFF1F0] text-[#CF1322] border-[#FFA39E]';
+    case '重要':
+      return 'bg-[#FFFBE6] text-[#AD6800] border-[#FFE58F]';
+    case '次要':
+    case '提示':
+    default:
+      return 'bg-[#F5F5F5] text-[#595959] border-[#E8E8E8]';
+  }
+};
+
+const getStatusBadge = (status: ChargingAlarmProcessStatus) => {
+  if (status === '已闭环') {
+    return 'bg-[#F6FFED] text-[#389E0D] border-[#B7EB8F]';
+  }
+  if (status === '处理中') {
+    return 'bg-[#E6F7FF] text-[#096DD9] border-[#91D5FF]';
+  }
+  return 'bg-[#FAFAFA] text-[#595959] border-[#D9D9D9]';
+};
+
+const formatDuration = (minutes?: number, fallbackHours?: number) => {
+  const totalMinutes = minutes ?? Math.round((fallbackHours ?? 0) * 60);
+  if (totalMinutes < 60) return `${totalMinutes} 分钟`;
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  return m > 0 ? `${h}h ${m}m` : `${h}h`;
+};
+
+export const ChargingWorkbenchView: React.FC<ChargingWorkbenchViewProps> = ({
+  alarms,
+  onEditAlarm,
+}) => {
+  const [activeTab, setActiveTab] = useState<ListTab>('active');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [severityFilter, setSeverityFilter] = useState<'all' | ChargingAlarmSeverity>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | ChargingAlarmProcessStatus>('all');
+
+  const activeAlarms = useMemo(
+    () => alarms.filter((a) => a.processStatus !== '已闭环'),
+    [alarms]
+  );
+
+  const closedAlarms = useMemo(
+    () => alarms.filter((a) => a.processStatus === '已闭环'),
+    [alarms]
+  );
+
+  // Multi-dimensional KPI calculations
+  const stats = useMemo(() => {
+    const totalCount = alarms.length;
+    const activeCount = activeAlarms.length;
+    const closedCount = closedAlarms.length;
+
+    const severityCounts: Record<ChargingAlarmSeverity, number> = {
+      紧急: 0,
+      重要: 0,
+      次要: 0,
+      提示: 0,
+    };
+    activeAlarms.forEach((a) => {
+      severityCounts[a.severity] += 1;
+    });
+
+    const linkedActiveCount = activeAlarms.filter((a) => Boolean(a.pcareTicketId?.trim())).length;
+    const unlinkedActiveCount = activeCount - linkedActiveCount;
+    const pcareRate = activeCount > 0 ? Math.round((linkedActiveCount / activeCount) * 100) : 100;
+
+    const statusCounts: Record<ChargingAlarmProcessStatus, number> = {
+      待派单: 0,
+      待受理: 0,
+      处理中: 0,
+      挂起中: 0,
+      待验收: 0,
+      已闭环: closedCount,
+    };
+    activeAlarms.forEach((a) => {
+      statusCounts[a.processStatus] += 1;
+    });
+
+    const closeRate = totalCount > 0 ? Math.round((closedCount / totalCount) * 100) : 0;
+    const mttrMinutes =
+      closedCount > 0
+        ? Math.round(
+            closedAlarms.reduce(
+              (acc, a) => acc + (a.resolutionMinutes ?? Math.round(a.durationHours * 60)),
+              0
+            ) / closedCount
+          )
+        : 0;
+
+    const overdueCount = activeAlarms.filter((a) => a.durationHours >= 24).length;
+
+    const assigneeMap = new Map<string, number>();
+    activeAlarms.forEach((a) => {
+      assigneeMap.set(a.assignee, (assigneeMap.get(a.assignee) ?? 0) + 1);
+    });
+    const topAssignee = Array.from(assigneeMap.entries()).sort((a, b) => b[1] - a[1])[0] ?? null;
+
+    return {
+      totalCount,
+      activeCount,
+      closedCount,
+      severityCounts,
+      linkedActiveCount,
+      unlinkedActiveCount,
+      pcareRate,
+      statusCounts,
+      closeRate,
+      mttrMinutes,
+      overdueCount,
+      topAssignee,
+    };
+  }, [alarms, activeAlarms, closedAlarms]);
+
+  const hasFilters =
+    searchQuery.trim() !== '' || severityFilter !== 'all' || statusFilter !== 'all';
+
+  const resetFilters = () => {
+    setSearchQuery('');
+    setSeverityFilter('all');
+    setStatusFilter('all');
+  };
+
+  const handleTabChange = (tab: ListTab) => {
+    setActiveTab(tab);
+    if (tab === 'closed') {
+      setStatusFilter('all');
+    }
+  };
+
+  const filteredAlarms = useMemo(() => {
+    const baseList = activeTab === 'active' ? activeAlarms : closedAlarms;
+    const q = searchQuery.trim().toLowerCase();
+
+    return baseList.filter((alarm) => {
+      if (severityFilter !== 'all' && alarm.severity !== severityFilter) return false;
+      if (activeTab === 'active' && statusFilter !== 'all' && alarm.processStatus !== statusFilter) {
+        return false;
+      }
+      if (q) {
+        const haystack = [
+          alarm.id,
+          alarm.title,
+          alarm.regionDept,
+          alarm.representativeOffice,
+          alarm.stationName,
+          alarm.chargerCode,
+          alarm.connectorCode,
+          alarm.category,
+          alarm.pcareTicketId ?? '',
+          alarm.assignee,
+          alarm.currentProgress,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [activeTab, activeAlarms, closedAlarms, searchQuery, severityFilter, statusFilter]);
+
+  return (
+    <div className="space-y-4">
+      {/* Page Title */}
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
+        <div>
+          <h1 className="text-lg font-semibold text-[#1F1F1F]">充电领域告警工作台</h1>
+          <p className="text-xs text-[#8C8C8C] mt-0.5">
+            按地区部、代表处、场站、设备维度跟踪当前告警闭环进展；已闭环告警仅支持查看。
+          </p>
+        </div>
+        <div className="text-xs text-[#8C8C8C] flex items-center gap-3">
+          <span>
+            当前待处理 <strong className="font-mono text-[#1F1F1F] tabular-nums">{stats.activeCount}</strong>
+          </span>
+          <span className="h-3 w-px bg-[#D9D9D9]" />
+          <span>
+            未建单 <strong className="font-mono text-[#1F1F1F] tabular-nums">{stats.unlinkedActiveCount}</strong>
+          </span>
+        </div>
+      </div>
+
+      {/* Top KPI Strip (Focused strictly on current active alarms) */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5">
+          <div className="text-xs text-[#8C8C8C]">当前告警</div>
+          <div className="mt-1.5 flex items-baseline gap-1.5">
+            <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
+              {stats.activeCount}
+            </span>
+            <span className="text-xs text-[#8C8C8C]">条</span>
+          </div>
+          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between text-[11px] text-[#595959] tabular-nums">
+            <span>
+              紧急 <strong className="text-[#CF1322]">{stats.severityCounts.紧急}</strong>
+            </span>
+            <span>
+              重要 <strong>{stats.severityCounts.重要}</strong>
+            </span>
+            <span>
+              次要 <strong>{stats.severityCounts.次要}</strong>
+            </span>
+            <span>
+              提示 <strong>{stats.severityCounts.提示}</strong>
+            </span>
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5">
+          <div className="text-xs text-[#8C8C8C]">pcare 建单率</div>
+          <div className="mt-1.5 flex items-baseline gap-1.5">
+            <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
+              {stats.pcareRate}%
+            </span>
+            <span className="text-xs text-[#8C8C8C] tabular-nums">
+              {stats.linkedActiveCount}/{stats.activeCount}
+            </span>
+          </div>
+          <div className="mt-2 space-y-1.5">
+            <div className="h-1.5 w-full bg-[#F0F0F0] rounded-full overflow-hidden">
+              <div
+                className="h-full bg-[#1890FF] rounded-full transition-all"
+                style={{ width: `${stats.pcareRate}%` }}
+              />
+            </div>
+            <div className="text-[11px] text-[#8C8C8C] tabular-nums">
+              未建单 <strong className="text-[#262626]">{stats.unlinkedActiveCount}</strong> 条
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5">
+          <div className="text-xs text-[#8C8C8C]">处置推进中</div>
+          <div className="mt-1.5 flex items-baseline gap-1.5">
+            <span className="text-2xl font-bold text-[#1F1F1F] font-mono tabular-nums">
+              {stats.statusCounts.处理中 + stats.statusCounts.待验收}
+            </span>
+            <span className="text-xs text-[#8C8C8C]">条</span>
+          </div>
+          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between text-[11px] text-[#595959] tabular-nums">
+            <span>待派/受理 <strong>{stats.statusCounts.待派单 + stats.statusCounts.待受理}</strong></span>
+            <span>挂起 <strong>{stats.statusCounts.挂起中}</strong></span>
+            <span>待验收 <strong>{stats.statusCounts.待验收}</strong></span>
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#E8E8E8] rounded-md p-3.5">
+          <div className="text-xs text-[#8C8C8C]">超时未闭环 (&gt;24h)</div>
+          <div className="mt-1.5 flex items-baseline gap-1.5">
+            <span
+              className={`text-2xl font-bold font-mono tabular-nums ${
+                stats.overdueCount > 0 ? 'text-[#CF1322]' : 'text-[#1F1F1F]'
+              }`}
+            >
+              {stats.overdueCount}
+            </span>
+            <span className="text-xs text-[#8C8C8C]">条</span>
+          </div>
+          <div className="mt-2 pt-2 border-t border-[#F0F0F0] flex items-center justify-between text-[11px] text-[#595959]">
+            <span>最高待办</span>
+            <span className="font-medium text-[#262626] tabular-nums">
+              {stats.topAssignee ? `${stats.topAssignee[0]} (${stats.topAssignee[1]})` : '-'}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* AI Operations Briefing Card */}
+      <ChargingAiBriefCard alarms={alarms} />
+
+      {/* Main Alarm List Card */}
+      <section className="bg-white border border-[#E8E8E8] rounded-md overflow-hidden">
+        {/* Clean Toolbar: Tabs + Custom Filter Action */}
+        <div className="px-4 py-3 border-b border-[#E8E8E8] flex items-center justify-between gap-3 bg-[#FAFAFA] flex-wrap">
+          <div className="inline-flex items-center bg-[#EFEFEF] p-0.5 rounded-md border border-[#E8E8E8]">
+            <button
+              type="button"
+              onClick={() => handleTabChange('active')}
+              className={`px-3.5 py-1.5 rounded text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                activeTab === 'active'
+                  ? 'bg-white text-[#1890FF] shadow-xs'
+                  : 'text-[#595959] hover:text-[#1F1F1F]'
+              }`}
+            >
+              <span>当前告警</span>
+              <span className="font-mono tabular-nums text-[#8C8C8C]">{stats.activeCount}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('closed')}
+              className={`px-3.5 py-1.5 rounded text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                activeTab === 'closed'
+                  ? 'bg-white text-[#1F1F1F] shadow-xs'
+                  : 'text-[#595959] hover:text-[#1F1F1F]'
+              }`}
+            >
+              <span>已闭环</span>
+              <span className="font-mono tabular-nums text-[#8C8C8C]">{stats.closedCount}</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="relative flex-1 sm:flex-initial sm:w-64">
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8C8C8C]" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜索告警 / 地区部 / 场站 / 设备"
+                className="w-full pl-8 pr-3 py-1.5 text-xs rounded border border-[#D9D9D9] bg-white text-[#1F1F1F] focus:border-[#1890FF] focus:ring-1 focus:ring-[#1890FF]/20 outline-hidden"
+              />
+            </div>
+
+            <select
+              value={severityFilter}
+              onChange={(e) => setSeverityFilter(e.target.value as 'all' | ChargingAlarmSeverity)}
+              className="px-2.5 py-1.5 text-xs rounded border border-[#D9D9D9] bg-white text-[#595959] outline-hidden focus:border-[#1890FF] cursor-pointer"
+              aria-label="筛选级别"
+            >
+              <option value="all">全部级别</option>
+              {CHARGING_SEVERITIES.map((sev) => (
+                <option key={sev} value={sev}>
+                  {sev}
+                </option>
+              ))}
+            </select>
+
+            {activeTab === 'active' && (
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as 'all' | ChargingAlarmProcessStatus)}
+                className="px-2.5 py-1.5 text-xs rounded border border-[#D9D9D9] bg-white text-[#595959] outline-hidden focus:border-[#1890FF] cursor-pointer"
+                aria-label="筛选状态"
+              >
+                <option value="all">全部状态</option>
+                {CHARGING_ACTIVE_STATUSES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {hasFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="px-2.5 py-1.5 text-xs text-[#595959] hover:text-[#1890FF] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3 h-3" />
+                重置
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Multi-Dimensional Alarm Table */}
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse min-w-[1440px]">
+            <thead>
+              <tr className="bg-[#FAFAFA] border-b border-[#E8E8E8] text-xs text-[#8C8C8C] font-medium">
+                <th className="py-2.5 pl-4 pr-2 w-[68px]">级别</th>
+                <th className="py-2.5 px-3 w-[230px]">告警</th>
+                <th className="py-2.5 px-3 w-[100px]">地区部</th>
+                <th className="py-2.5 px-3 w-[100px]">代表处</th>
+                <th className="py-2.5 px-3 w-[170px]">场站</th>
+                <th className="py-2.5 px-3 w-[140px]">设备</th>
+                <th className="py-2.5 px-3 w-[120px]">
+                  {activeTab === 'active' ? '发生 / 持续' : '闭环 / 耗时'}
+                </th>
+                <th className="py-2.5 px-3 w-[150px]">pcare 单</th>
+                <th className="py-2.5 px-2 w-[72px]">责任人</th>
+                <th className="py-2.5 px-2 w-[82px]">处理状态</th>
+                <th className="py-2.5 px-3">当前进展</th>
+                <th className="py-2.5 pl-2 pr-4 w-[76px] text-right sticky right-0 bg-[#FAFAFA] border-l border-[#F0F0F0]">
+                  操作
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#F0F0F0] text-xs">
+              {filteredAlarms.length === 0 ? (
+                <tr>
+                  <td colSpan={12} className="py-12 text-center text-[#8C8C8C]">
+                    <p>暂无符合条件的{activeTab === 'active' ? '当前告警' : '已闭环告警'}</p>
+                    {hasFilters && (
+                      <button
+                        type="button"
+                        onClick={resetFilters}
+                        className="mt-2 px-3 py-1 rounded border border-[#D9D9D9] bg-white text-[#1890FF] text-xs cursor-pointer"
+                      >
+                        重置筛选条件
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ) : (
+                filteredAlarms.map((alarm) => {
+                  const isClosed = alarm.processStatus === '已闭环';
+                  const isOverdue = !isClosed && alarm.durationHours >= 24;
+                  return (
+                    <tr
+                      key={alarm.id}
+                      onClick={() => onEditAlarm(alarm)}
+                      className={`group transition-colors cursor-pointer ${
+                        isOverdue ? 'bg-[#FFFDFD] hover:bg-[#FFF1F0]/40' : 'hover:bg-[#FAFAFA]'
+                      }`}
+                    >
+                      {/* Severity */}
+                      <td className="py-3 pl-4 pr-2 align-top whitespace-nowrap">
+                        <span
+                          className={`inline-block text-[11px] px-1.5 py-0.5 rounded border font-medium ${getSeverityBadge(
+                            alarm.severity
+                          )}`}
+                        >
+                          {alarm.severity}
+                        </span>
+                      </td>
+
+                      {/* Alarm Title & ID */}
+                      <td className="py-3 px-3 align-top">
+                        <div className="font-semibold text-[#1F1F1F] group-hover:text-[#1890FF] leading-snug transition-colors">
+                          {alarm.title}
+                        </div>
+                        <div className="mt-1 flex items-center gap-2 text-[11px] text-[#8C8C8C]">
+                          <span className="font-mono">{alarm.id}</span>
+                          <span>{alarm.category}</span>
+                        </div>
+                      </td>
+
+                      {/* Region Dept */}
+                      <td className="py-3 px-3 align-top whitespace-nowrap">
+                        <span className="text-[#262626] font-medium">{alarm.regionDept}</span>
+                      </td>
+
+                      {/* Representative Office */}
+                      <td className="py-3 px-3 align-top whitespace-nowrap">
+                        <span className="text-[#262626]">{alarm.representativeOffice}</span>
+                      </td>
+
+                      {/* Station */}
+                      <td className="py-3 px-3 align-top">
+                        <div className="text-[#1F1F1F] font-medium leading-snug">
+                          {alarm.stationName}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] text-[#8C8C8C]">
+                          {alarm.stationId}
+                        </div>
+                      </td>
+
+                      {/* Device */}
+                      <td className="py-3 px-3 align-top whitespace-nowrap">
+                        <div className="font-mono font-medium text-[#1F1F1F]">
+                          {alarm.chargerCode}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[#595959]">
+                          {alarm.connectorCode}
+                        </div>
+                      </td>
+
+                      {/* Occurred / Closed Time */}
+                      <td className="py-3 px-3 align-top font-mono tabular-nums whitespace-nowrap">
+                        {isClosed ? (
+                          <>
+                            <div className="text-[#262626]">
+                              {(alarm.closedAt ?? alarm.progressUpdatedAt).slice(5)}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-[#389E0D]">
+                              {formatDuration(alarm.resolutionMinutes, alarm.durationHours)}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="text-[#262626]">{alarm.occurredAt.slice(5)}</div>
+                            <div
+                              className={`mt-0.5 text-[11px] ${
+                                isOverdue ? 'text-[#CF1322] font-semibold' : 'text-[#8C8C8C]'
+                              }`}
+                            >
+                              {alarm.durationHours.toFixed(1)}h{isOverdue ? ' 超时' : ''}
+                            </div>
+                          </>
+                        )}
+                      </td>
+
+                      {/* PCare Ticket */}
+                      <td className="py-3 px-3 align-top whitespace-nowrap">
+                        {alarm.pcareTicketId ? (
+                          <span className="font-mono text-[11px] text-[#262626]">
+                            {alarm.pcareTicketId}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-[#AD6800]">未建单</span>
+                        )}
+                      </td>
+
+                      {/* Assignee */}
+                      <td className="py-3 px-2 align-top whitespace-nowrap text-[#262626]">
+                        {alarm.assignee}
+                      </td>
+
+                      {/* Process Status */}
+                      <td className="py-3 px-2 align-top whitespace-nowrap">
+                        <span
+                          className={`inline-block text-[11px] px-1.5 py-0.5 rounded border font-medium ${getStatusBadge(
+                            alarm.processStatus
+                          )}`}
+                        >
+                          {alarm.processStatus}
+                        </span>
+                      </td>
+
+                      {/* Current Progress */}
+                      <td className="py-3 px-3 align-top">
+                        <p
+                          className="text-[#595959] leading-relaxed line-clamp-2 min-w-[200px] max-w-[280px]"
+                          title={alarm.currentProgress}
+                        >
+                          {alarm.currentProgress}
+                        </p>
+                        <div className="mt-0.5 text-[11px] text-[#8C8C8C] font-mono">
+                          {alarm.progressUpdatedAt.slice(5)}
+                        </div>
+                      </td>
+
+                      {/* Action (Sticky Right) */}
+                      <td className="py-3 pl-2 pr-4 align-top text-right whitespace-nowrap sticky right-0 bg-white group-hover:bg-[#FAFAFA] border-l border-[#F0F0F0]">
+                        {isClosed ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onEditAlarm(alarm);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#E8E8E8] bg-white text-[#595959] hover:border-[#1890FF] hover:text-[#1890FF] text-xs transition-colors cursor-pointer"
+                          >
+                            <Eye className="w-3 h-3" />
+                            查看
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onEditAlarm(alarm);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#D9D9D9] bg-white text-[#262626] hover:border-[#1890FF] hover:text-[#1890FF] text-xs transition-colors cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            编辑
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Footer */}
+        <div className="px-4 py-2.5 border-t border-[#E8E8E8] bg-[#FAFAFA] flex items-center justify-between text-xs text-[#8C8C8C]">
+          <span>
+            共 <strong className="font-mono text-[#262626] tabular-nums">{filteredAlarms.length}</strong> 条
+            {activeTab === 'active' ? '当前告警' : '已闭环告警'}
+          </span>
+          <span>
+            {activeTab === 'active'
+              ? '点击告警行可编辑 pcare 单号、状态、责任人与当前进展'
+              : '已闭环告警不支持编辑，点击可查看历史记录'}
+          </span>
+        </div>
+      </section>
+    </div>
+  );
+};

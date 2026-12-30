@@ -15,6 +15,18 @@ function getAiClient(): GoogleGenAI | null {
   return aiClient;
 }
 
+let interactionsAiClient: GoogleGenAI | null = null;
+
+function getInteractionsAiClient(): GoogleGenAI | null {
+  if (!interactionsAiClient && process.env.GEMINI_API_KEY) {
+    interactionsAiClient = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return interactionsAiClient;
+}
+
 // Multi-model fallback execution with error recovery
 async function generateSummaryWithGemini(prompt: string): Promise<any | null> {
   const ai = getAiClient();
@@ -581,6 +593,129 @@ ${question ? `\n【运维工程师追问问题】: "${question}" (请在解读�
         success: true,
         source: 'local-expert-fallback',
         data: fallbackResult
+      });
+    }
+  });
+
+  // AI 充电领域运维简报生成 API (Interactions API - gemini-helium)
+  app.post('/api/ai/charging-brief', async (req, res) => {
+    try {
+      const { alarms } = req.body ?? {};
+      if (!Array.isArray(alarms)) {
+        return res.status(400).json({ success: false, error: '缺少告警列表数据' });
+      }
+
+      const ai = getInteractionsAiClient();
+      if (!ai) {
+        return res.status(503).json({
+          success: false,
+          error: '未检测到可用的 Gemini API Key，请在 Settings > Secrets 中配置后再生成 AI 运维简报。',
+        });
+      }
+
+      const activeAlarms = alarms.filter((a: any) => a?.processStatus !== '已闭环');
+      const closedAlarms = alarms.filter((a: any) => a?.processStatus === '已闭环');
+
+      const conciseActive = activeAlarms.map((a: any) => ({
+        id: a.id,
+        title: a.title,
+        severity: a.severity,
+        category: a.category,
+        regionDept: a.regionDept,
+        representativeOffice: a.representativeOffice,
+        stationName: a.stationName,
+        device: `${a.chargerCode || ''}#${a.connectorCode || ''}`,
+        durationHours: a.durationHours,
+        pcareTicketId: a.pcareTicketId || null,
+        assignee: a.assignee,
+        processStatus: a.processStatus,
+        currentProgress: a.currentProgress,
+      }));
+
+      const prompt = `请根据以下充电场站实时告警数据，生成一份简洁、客观、可直接供运维负责人决策的「AI 运维简报」。
+
+统计口径：
+- 当前未闭环告警：${activeAlarms.length} 条
+- 已闭环归档告警：${closedAlarms.length} 条
+- 当前告警明细：
+${JSON.stringify(conciseActive)}
+
+要求：
+1. 全部基于上述真实数据总结，严禁编造数据或站名。
+2. 语气克制专业，直接指出地区部/代表处/场站/设备、超时风险、未建 pcare 单告警及责任人跟进重点。
+3. 字数精炼，避免空话套话。`;
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: prompt,
+        system_instruction:
+          '你是充电场站主动运维分析师。请输出严格符合 JSON schema 的中文运维简报，headline 控制在 28 字以内，overview 控制在 120 字以内，focusItems 列出 3-4 条最值得关注的问题（优先紧急、超时>24h、未建 pcare 单），actionSuggestions 给出 3 条简洁可执行动作。',
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              headline: { type: 'string', description: '一句话总结当前告警态势' },
+              overview: { type: 'string', description: '2-3句整体汇总分析' },
+              focusItems: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    title: { type: 'string', description: '重点关注标题，包含场站或告警简称' },
+                    detail: { type: 'string', description: '具体原因、设备、时长、单号及责任人' },
+                    level: { type: 'string', enum: ['urgent', 'normal'] },
+                  },
+                  required: ['title', 'detail', 'level'],
+                },
+              },
+              actionSuggestions: {
+                type: 'array',
+                items: { type: 'string' },
+                description: '3条具体可执行的下一步处置建议',
+              },
+            },
+            required: ['headline', 'overview', 'focusItems', 'actionSuggestions'],
+          },
+        },
+      });
+
+      const rawText = interaction.output_text?.trim();
+      if (!rawText) {
+        return res.status(502).json({
+          success: false,
+          error: 'AI 服务未返回有效简报内容，请稍后重试。',
+        });
+      }
+
+      const brief = JSON.parse(rawText);
+      return res.json({
+        success: true,
+        generatedAt: new Date().toISOString(),
+        brief,
+      });
+    } catch (err: any) {
+      const status = typeof err?.status === 'number' ? err.status : 500;
+      const message = err?.message || '生成 AI 运维简报失败，请稍后重试';
+      console.warn('API /api/ai/charging-brief failed:', message);
+
+      if (status === 403 || message.includes('API_KEY_INVALID') || message.includes('PERMISSION_DENIED')) {
+        return res.status(status === 403 ? 403 : 400).json({
+          success: false,
+          error: 'Gemini API Key 无效或权限不足，请在 Settings > Secrets 中检查配置。',
+        });
+      }
+      if (status === 429 || message.includes('RESOURCE_EXHAUSTED')) {
+        return res.status(429).json({
+          success: false,
+          error: '当前 API 配额已达上限，请稍后重试或检查 Secrets 中的计费方案。',
+        });
+      }
+      return res.status(500).json({
+        success: false,
+        error: message,
       });
     }
   });

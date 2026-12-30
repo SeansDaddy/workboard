@@ -5,6 +5,9 @@ import {
   RoutineTaskItem, 
   OperationsMetrics, 
   ActiveView, 
+  UserDomain,
+  ChargingAlarmItem,
+  ChargingAlarmProcessStatus,
   CONFIG_THRESHOLDS
 } from './types';
 import { 
@@ -13,6 +16,7 @@ import {
   INITIAL_TASKS, 
   INITIAL_OPERATIONS_METRICS 
 } from './mock/data';
+import { INITIAL_CHARGING_ALARMS } from './mock/chargingData';
 
 // Layout
 import { Header } from './components/layout/Header';
@@ -21,6 +25,8 @@ import { TopSummaryBanner } from './components/layout/TopSummaryBanner';
 
 // Views & Pages
 import { WorkbenchView } from './components/views/WorkbenchView';
+import { ChargingWorkbenchView } from './components/views/ChargingWorkbenchView';
+import { ChargingAlarmEditDrawer } from './components/views/ChargingAlarmEditDrawer';
 import { RiskCenterPage } from './components/views/RiskCenterPage';
 import { TicketCenterPage } from './components/views/TicketCenterPage';
 import { TaskCenterPage } from './components/views/TaskCenterPage';
@@ -39,6 +45,11 @@ import { AiDiagnosisPage } from './components/views/AiDiagnosisPage';
 import { CheckCircle2, AlertCircle, Sparkles, X } from 'lucide-react';
 
 export default function App() {
+  // Domain & Charging Alarms State
+  const [userDomain, setUserDomain] = useState<UserDomain>('storage');
+  const [chargingAlarms, setChargingAlarms] = useState<ChargingAlarmItem[]>(INITIAL_CHARGING_ALARMS);
+  const [editingChargingAlarm, setEditingChargingAlarm] = useState<ChargingAlarmItem | null>(null);
+
   // State
   const [tickets, setTickets] = useState<TicketItem[]>(INITIAL_TICKETS);
   const [risks, setRisks] = useState<RiskItem[]>(INITIAL_RISKS);
@@ -376,10 +387,98 @@ export default function App() {
     }
   };
 
+  const handleChangeDomain = (domain: UserDomain) => {
+    setUserDomain(domain);
+    setCurrentView('workbench');
+    setEditingChargingAlarm(null);
+    setDrawerTicket(null);
+    setDrawerRisk(null);
+    setDrawerTask(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setToastMessage({
+      title: domain === 'charging' ? '已切换至充电领域工作台' : '已切换至储能领域工作台',
+      desc: domain === 'charging'
+        ? '当前展示充电场站告警统计、当前告警与已闭环处置列表'
+        : '已恢复华东一区 484 座储能电站运行监控工作台',
+      type: 'info'
+    });
+  };
+
+  const handleUpdateChargingAlarm = (
+    alarmId: string,
+    updates: {
+      pcareTicketId?: string;
+      processStatus: ChargingAlarmProcessStatus;
+      assignee: string;
+      currentProgress: string;
+    }
+  ) => {
+    const nowTime = '2026-08-25 ' + new Date().toTimeString().slice(0, 5);
+    setChargingAlarms((prev) =>
+      prev.map((alarm) => {
+        if (alarm.id !== alarmId || alarm.processStatus === '已闭环') return alarm;
+
+        const changes: string[] = [];
+        if ((updates.pcareTicketId || '') !== (alarm.pcareTicketId || '')) {
+          changes.push(
+            updates.pcareTicketId
+              ? `关联 pcare 单 ${updates.pcareTicketId}`
+              : '解绑 pcare 单'
+          );
+        }
+        if (updates.processStatus !== alarm.processStatus) {
+          changes.push(`状态变更为【${updates.processStatus}】`);
+        }
+        if (updates.assignee !== alarm.assignee) {
+          changes.push(`责任人变更为 ${updates.assignee}`);
+        }
+        if (updates.currentProgress !== alarm.currentProgress) {
+          changes.push('更新当前进展');
+        }
+
+        const isClosing = updates.processStatus === '已闭环';
+        const nextClosedAt = isClosing ? nowTime : alarm.closedAt;
+        const nextResolutionMinutes = isClosing
+          ? Math.max(15, Math.round(alarm.durationHours * 60))
+          : alarm.resolutionMinutes;
+
+        const newLog = {
+          time: nowTime,
+          operator: CONFIG_THRESHOLDS.CURRENT_USER_NAME,
+          action: changes.length > 0 ? changes.join('，') : '更新处置记录',
+          note: updates.currentProgress,
+        };
+
+        return {
+          ...alarm,
+          pcareTicketId: updates.pcareTicketId,
+          processStatus: updates.processStatus,
+          assignee: updates.assignee,
+          currentProgress: updates.currentProgress,
+          progressUpdatedAt: nowTime,
+          closedAt: nextClosedAt,
+          resolutionMinutes: nextResolutionMinutes,
+          logs: [newLog, ...alarm.logs],
+        };
+      })
+    );
+
+    setToastMessage({
+      title: `告警 ${alarmId} 处置信息已保存`,
+      desc:
+        updates.processStatus === '已闭环'
+          ? '该告警已自动归档至「已闭环」列表'
+          : `当前状态：${updates.processStatus} · 责任人：${updates.assignee}`,
+      type: 'success',
+    });
+  };
+
   return (
     <div className="min-h-screen bg-[#F0F2F5] text-[#1F1F1F] flex flex-col font-sans antialiased">
       {/* Top Header */}
       <Header
+        activeDomain={userDomain}
+        onChangeDomain={handleChangeDomain}
         onSearch={(query) => {
           if (query.trim()) {
             setToastMessage({
@@ -391,7 +490,10 @@ export default function App() {
         onOpenNotifications={() => {
           setToastMessage({
             title: '系统消息中心',
-            desc: '当前华东一区 12 条高风险预警已全部完成算法特征聚类',
+            desc:
+              userDomain === 'charging'
+                ? `当前充电领域共有 ${chargingAlarms.filter((a) => a.processStatus !== '已闭环').length} 条未闭环告警待跟踪`
+                : '当前华东一区 12 条高风险预警已全部完成算法特征聚类',
             type: 'info'
           });
         }}
@@ -567,8 +669,15 @@ export default function App() {
             />
           )}
 
-          {/* Streamlined Workbench Cockpit View */}
-          {currentView === 'workbench' && (
+          {/* Domain-aware Workbench View */}
+          {currentView === 'workbench' && userDomain === 'charging' && (
+            <ChargingWorkbenchView
+              alarms={chargingAlarms}
+              onEditAlarm={(alarm) => setEditingChargingAlarm(alarm)}
+            />
+          )}
+
+          {currentView === 'workbench' && userDomain === 'storage' && (
             <WorkbenchView
               tickets={tickets}
               risks={risks}
@@ -625,6 +734,13 @@ export default function App() {
           setDrawerTicket(ticket);
         }}
         onJumpToRisk={handleJumpToRisk}
+      />
+
+      {/* Charging Alarm Edit Floating Right Drawer */}
+      <ChargingAlarmEditDrawer
+        alarm={editingChargingAlarm}
+        onClose={() => setEditingChargingAlarm(null)}
+        onSave={handleUpdateChargingAlarm}
       />
     </div>
   );

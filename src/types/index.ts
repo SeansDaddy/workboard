@@ -274,6 +274,54 @@ export type ActiveView =
   | 'page_dashboard'
   | 'page_report_center';
 
+// 领域切换定义
+export type UserDomain = 'storage' | 'charging';
+
+// 充电领域告警级别
+export type ChargingAlarmSeverity = '紧急' | '重要' | '次要' | '提示';
+
+// 充电领域告警处理状态
+export type ChargingAlarmProcessStatus = '待派单' | '待受理' | '处理中' | '挂起中' | '待验收' | '已闭环';
+
+// 充电领域告警操作记录
+export interface ChargingAlarmLog {
+  time: string;
+  operator: string;
+  action: string;
+  note?: string;
+}
+
+// 充电领域告警记录定义
+export interface ChargingAlarmItem {
+  id: string; // 告警编号，如 ALM-CG-20260825-001
+  title: string; // 告警名称
+  severity: ChargingAlarmSeverity; // 告警级别
+  category: string; // 故障类别 (充电模块故障 / 枪温过温保护 / 绝缘检测异常 / 通信中断 / 接触器粘连 / 电网电压异常)
+  stationId: string; // 场站ID
+  stationName: string; // 场站名称
+  regionDept: string; // 地区部 (如 华东地区部)
+  representativeOffice: string; // 代表处 (如 江苏代表处)
+  region: string; // 所属地市
+  chargerCode: string; // 充电桩号，如 SC-01 / DC-120kW-04
+  connectorCode: string; // 枪口编号，如 A枪 / B枪
+  occurredAt: string; // 发生时间
+  durationHours: number; // 持续时长 (小时，已闭环时为闭环总耗时参考)
+  closedAt?: string; // 闭环时间
+  resolutionMinutes?: number; // 实际闭环耗时 (分钟)
+  pcareTicketId?: string; // 关联 pcare 问题单号
+  assignee: string; // 责任人
+  processStatus: ChargingAlarmProcessStatus; // 处理状态
+  currentProgress: string; // 当前进展/当前状态描述
+  progressUpdatedAt: string; // 进展更新时间
+  metricEvidence?: {
+    metric: string;
+    value: string;
+    threshold: string;
+  };
+  symptomDetail?: string; // 故障现象说明
+  logs: ChargingAlarmLog[]; // 处理记录时间线
+}
+
 // 阈值常量配置 (可在 mock 中统一读取与调整)
 export const CONFIG_THRESHOLDS = {
   HIGH_RISK_SCORE_MIN: 80, // 风险分 >= 80 为高风险
